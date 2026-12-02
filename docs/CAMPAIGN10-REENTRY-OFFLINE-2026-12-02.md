@@ -1,0 +1,9 @@
+# Campaign 10 controlled re-entry: offline protocol review
+
+The exact 14-member physical smoke archive and its internal manifest were verified. BAKI’s read-only preflight found an idle RX 9070, the expected device nodes and a readable driver journal; it did not validate the live two-host route or a private evidence mount. The existing Campaign 9 STOP remains in place. No GPU process or campaign entry was launched.
+
+The historical marker-archive pattern preserves the old record but, alone, does not close replay and interruption gaps across controller death and reboot. The offline design keeps the ordinary STOP active and models a separate one-use admission for only the three fixed, unscored calibration stages. Each stage requires prior verified recovery; the third requires explicit cancellation after an observed partial stream. New or missing STOP state cannot qualify, and the original marker is never overwritten.
+
+GYLF's pure state model passed the complete positive path and **63 rejected transitions**, including missing approval, wrong identities, consumed authorization, a competing owner, deadline, stage-order errors, interruption/reboot, and uncertain cleanup on either host. This is a model of what must be enforced, not yet an implementation of durable one-use admission or physical cleanup. In particular, the fixture does not prove operating-system atomicity, actual operator identity, or remote lease and recovery. The current physical package still refuses an active STOP. No deployment, scored attempt, Cycle 408 exception or change to frozen V3 follows from this result.
+
+Next: prove one-use admission against real process crashes and concurrent contenders in isolated GYLF using synthetic files and workers only. Freeze and independently review any resulting calibration-only package before considering physical execution.
