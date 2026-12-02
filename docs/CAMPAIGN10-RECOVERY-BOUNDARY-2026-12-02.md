@@ -1,0 +1,9 @@
+# Campaign 10: recovery boundary review
+
+Read-only audit of the exact smoke entry and the hash-matched installed GPU manager/supervisor, with the staged remote worker. No hardware or production work was performed.
+
+The GPU supervisor already holds the device lock through owned server termination and local recovery. It writes an unresolved recovery record before admitting its server, and leaves the record in place if local recovery needs an environment reset. Separately, the remote worker watches its controller channel and can verify its owned guest, mount and listener. The smoke controller requests remote postflight only after local recovery, in its own cleanup path. A controller killed abruptly cannot execute that path. A free GPU lock or successful local recovery therefore does not certify cross-host recovery.
+
+Do not treat these two locks as interchangeable. Keep the existing supervisor's GPU lock and recovery behavior unchanged. A separate experiment-level owner must treat the full local-plus-remote outcome as unverified until both exact, invocation-bound receipts arrive. Missing, malformed, stale, mismatched or failed receipts must leave a durable unresolved record and prohibit further campaign admission. Do not treat a verified infrastructure-invalid disposition as a successful stage.
+
+Next offline test: Compose the exact local supervisor with dummy local work and an isolated remote-control stand-in. Terminate the controller while local recovery passes but remote receipt is delayed or missing; also test claimant contention, stale receipts and owner death after local recovery. Require that no next stage starts before both proofs, unrelated processes survive, and the original gate and production remain untouched. An exact physical procedure is still subject to independent local review.
