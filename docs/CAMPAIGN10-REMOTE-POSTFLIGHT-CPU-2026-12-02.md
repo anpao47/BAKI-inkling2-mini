@@ -1,0 +1,5 @@
+# Campaign 10: independent remote postflight control
+
+The exact remote postflight decision code was exercised in the GYLF development VM against a disposable CPU child. Mount, port and service probes were stubbed; there was no SSH, real remote route, GPU, or live state. The verifier rejected the real child while still alive and accepted a valid fixture only after its controller was killed and the child had disappeared. Port-open, mount-present, active/ambiguous service, incorrect manifest and nonterminal controls were rejected.
+
+One required fault was reproduced: a `pass` terminal record can be emitted even after both per-worker qualification and readiness files are absent. The current printed result also omits the attempt and stage as explicit receipt fields. These are evidence-integrity findings, not a physical benchmark failure. A normal remote transcript and independent cleanup proof are distinct; an infrastructure-invalid record is never a successful stage. The next offline change should require the retained process evidence for a pass and bind a complete receipt to the exact attempt and stage. Keep hardware calibration in review.
