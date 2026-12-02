@@ -1,1 +1,13 @@
-# BAKI-inkling2-mini
+# BAKI Inkling 2 Mini on RX 9070
+
+This repo preserves the frozen V3 source handoff from Gemini Neon and tracks subsequent Astra/Codex qualification and optimization. The goal is reliable completed Hermes coding and administrative work on a 16 GiB RX 9070 before optimizing raw throughput.
+
+| Item | Current disposition |
+| --- | --- |
+| Daily campaign reference | ISTA GSQ-RCO IQ3_S on frozen V3, 96K, batch 512 / microbatch 256, Q8/Q8 target and draft KV, fixed DSpark D4 |
+| Frozen V3 source | [Build provenance and exact source recovery](v3_release/V3_SOURCE_AND_BUILD_PROVENANCE.md), [patch](v3_release/v3_combined.patch), [handoff hashes](SHA256SUMS) |
+| Experiments outside V3 | [Neon archive boundary](notes/EXPERIMENTAL_PATCHES_NOT_IN_V3.md) and [Astra continuation](docs/ASTRA-CONTINUATION.md) |
+| Current qualification gate | Campaign 10 offline evidence accounting passed. No physical smoke or scored attempt yet. Campaign 9 STOP remains active. |
+| Cycle 408 | Strict qualification 593/594, overall fail. Independent workflow score 594/594. External-caller coverage unconfirmed; formal exception pending. |
+
+The 96K campaign reference and the separately configured 64K Hermes UI profile are not interchangeable. This repo does not assert a production deployment, permission to re-enter a stopped campaign, or that an experimental patch shipped in frozen V3. It does not contain credentials, model weights, built runtimes, raw private logs or operational handoff packages.

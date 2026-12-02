@@ -1,0 +1,159 @@
+{
+  "schema_version": "1.0",
+  "release_id": "v3_wmma_fa_gfx1201",
+  "candidate_id": "cand4_v3_combined_gfx1201",
+  "source": {
+    "upstream_repo": "https://github.com/ggml-org/llama.cpp.git",
+    "upstream_base_commit": "ec3dac26499ca2d5958d4560b4d76386d361b169",
+    "upstream_base_tag": "b12839",
+    "upstream_required_ancestors": {
+      "PR_33060_inkling2_fusion": "0e4e925e8fa3d784b39f450050511576a0c8869b",
+      "PR_33063_indexed_bias_fa": "2a335259caa98ff30013907efdf1beba484db119",
+      "PR_30139_inplace_recurrent": "7b74cb92d67384373e87512f4ffd2dbef756b944",
+      "PR_32218_dspark": "33aeb17f85869279e3821f746bc645357139bc2c"
+    },
+    "branch": "v3-combined-wmma-fa-p1ar2",
+    "commit": "6117d06284e10c0c86d2379a2e600b22645bea1d",
+    "short_commit": "6117d0628",
+    "tree": "439767d3b125a462bb88160002d1ad6c49e739fe",
+    "parents": [
+      "ec3dac26499ca2d5958d4560b4d76386d361b169"
+    ],
+    "rev_list_count": 12840,
+    "author": "neonlab <neonlab@local>",
+    "author_timestamp": "2026-11-28T22:44:19-05:00",
+    "committer": "neonlab <neonlab@local>",
+    "committer_timestamp": "2026-11-28T22:44:19-05:00",
+    "subject": "ggml-cuda: V3 combined candidate (refined RDNA 4 WMMA indexed-bias FA + selective Phase 1A-R2 IQ2_S=6/IQ2_XS=5)",
+    "component_source_commits_local_only": {
+      "wmma_fa_refined": "a8951da57fb9d828b0258a3e41e5a7dfdf666cd0",
+      "phase1a_r2_refined": "613906fbe100d894994efe37604d15485def714a"
+    },
+    "reachable_remotely": false,
+    "delivery_artifact": "llama.cpp-v3-6117d0628-from-ec3dac264.bundle",
+    "delivery_artifact_sha256": "623a2ad449fe5b1ed4fb16883ae626a8e2875c24b461001c29e9e2fa8d7f195c",
+    "bundle_prerequisite": "ec3dac26499ca2d5958d4560b4d76386d361b169",
+    "bundle_ref": "refs/heads/v3-combined-wmma-fa-p1ar2",
+    "v3_combined_patch_sha256": "c19a6aa2cb077139709eddad36e6da05cb131aad8798d9f6ec42405af46aadbb",
+    "git_diff_matches_v3_combined_patch_byte_for_byte": true,
+    "modified_files": [
+      {
+        "path": "ggml/src/ggml-cuda/fattn-mma-f16.cuh",
+        "parent_blob_sha1": "f2118d5fe75230c35160d6cf7d10fec5af35bac5",
+        "v3_blob_sha1": "df1ef5d6982aed68b80d8fbc56f6268859813f5e"
+      },
+      {
+        "path": "ggml/src/ggml-cuda/fattn.cu",
+        "parent_blob_sha1": "b1afc3387504c901abbc91d5fd3a89e9e876f2a7",
+        "v3_blob_sha1": "1dba68b795ad3bf48c2e7f222511d63dd2767768"
+      },
+      {
+        "path": "ggml/src/ggml-cuda/mmvq.cu",
+        "parent_blob_sha1": "fad806d76682b9dbd1d541f1ab05975adf62236a",
+        "v3_blob_sha1": "5692c71ae23b39660bd0ddafebff46b4e9de600f"
+      }
+    ]
+  },
+  "toolchain": {
+    "build_os": "Ubuntu 24.04.5 LTS",
+    "build_kernel": "Linux 6.8.0-147-generic x86_64",
+    "build_cpu_arch_note": "GGML_NATIVE=ON defaulted to ON on an x86_64 Zen 4 (AVX-512) build VM; libggml-cpu.so compiled with -march=native",
+    "cmake_version": "4.5.1",
+    "cmake_tarball": "cmake-4.5.1-linux-x86_64.tar.gz",
+    "cmake_tarball_sha256": "83b71181fb62b4fe8f26067a9321448572e7a43bd04ff6c7f54a24c33698f16d",
+    "cmake_generator": "Unix Makefiles",
+    "make_version": "GNU Make 4.3",
+    "host_c_cxx_compiler": "GCC 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1)",
+    "rocm_distribution": "therock-dist-linux-gfx120X-all-10.3.0a20261126.tar.gz",
+    "rocm_tarball_sha256": "d0b3a3c2661f71323f7d471ae448b0e750e315e19c054d7f276551f4db8821ad",
+    "rocm_info_version": "10.3.0",
+    "hip_version": "7.18.26472-0000000",
+    "hip_compiler": "AMD clang version 24.0.0git (https://github.com/ROCm/llvm-project.git d196b6e0be625ae654e4d7e06bbeba0e380b51f4)"
+  },
+  "build_configuration": {
+    "target_gpu_arch": "gfx1201",
+    "runtime_cmake_args": [
+      "-DCMAKE_BUILD_TYPE=Release",
+      "-DGGML_HIP=ON",
+      "-DAMDGPU_TARGETS=gfx1201",
+      "-DGPU_TARGETS=gfx1201",
+      "-DGGML_CUDA_FA_ALL_QUANTS=ON",
+      "-DLLAMA_BUILD_TESTS=OFF",
+      "-DLLAMA_BUILD_SERVER=ON",
+      "-DLLAMA_CURL=OFF",
+      "-DCMAKE_PREFIX_PATH=<ROCM_DIR>"
+    ],
+    "runtime_targets": [
+      "llama-server",
+      "llama-completion"
+    ],
+    "validation_cmake_args": [
+      "-DCMAKE_BUILD_TYPE=Release",
+      "-DGGML_HIP=ON",
+      "-DAMDGPU_TARGETS=gfx1201",
+      "-DGPU_TARGETS=gfx1201",
+      "-DGGML_CUDA_FA_ALL_QUANTS=ON",
+      "-DLLAMA_BUILD_TESTS=ON",
+      "-DLLAMA_BUILD_SERVER=OFF",
+      "-DLLAMA_CURL=OFF",
+      "-DCMAKE_PREFIX_PATH=<ROCM_DIR>"
+    ],
+    "validation_targets": [
+      "test-backend-ops"
+    ],
+    "effective_key_cache_flags": {
+      "BUILD_SHARED_LIBS": "ON",
+      "CMAKE_BUILD_TYPE": "Release",
+      "CMAKE_C_FLAGS_RELEASE": "-O3 -DNDEBUG",
+      "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+      "CMAKE_HIP_FLAGS_RELEASE": "-O3 -DNDEBUG",
+      "GGML_HIP": "ON",
+      "GGML_HIP_GRAPHS": "ON",
+      "GGML_HIP_MMQ_MFMA": "ON",
+      "GGML_HIP_NO_VMM": "ON",
+      "GGML_CUDA_FA": "ON",
+      "GGML_CUDA_FA_ALL_QUANTS": "ON",
+      "GGML_CPU": "ON",
+      "GGML_CPU_REPACK": "ON",
+      "GGML_NATIVE": "ON",
+      "GGML_OPENMP": "ON",
+      "GGML_BLAS": "OFF",
+      "GGML_CCACHE_FOUND": "NOTFOUND",
+      "LLAMA_OPENSSL": "ON"
+    },
+    "hip_offload_flags": "-O3 -DNDEBUG -std=gnu++17 --offload-arch=gfx1201 -fPIC -DGGML_HIP_GRAPHS -DGGML_HIP_NO_VMM -DGGML_USE_HIP -D__HIP_PLATFORM_AMD__=1 -D__HIP_ROCclr__=1 -DGGML_CUDA_FA_QUANTS=\"all\"",
+    "parallelism": "-j2",
+    "embedded_version_string": "version: 1.1.0-dev (build 12840, commit 6117d0628) / built with GNU 13.3.0 for Linux x86_64"
+  },
+  "tested_binary_reference_sha256_metadata_only": {
+    "note": "Binaries are excluded from this handoff; hashes are recorded for provenance verification only.",
+    "runtime_bundle": {
+      "bin/libggml-base.so.1.1.1": "20b6f712da5ccd694c4b62c2f87b7bbc989b3ffcd3f9528163e4e4d73c482e5c",
+      "bin/libggml-cpu.so.1.1.1": "e44aa41558fe537cc36a07a0239d85d33e6d6acbd3f75a095b2ed2fcadc38370",
+      "bin/libggml-hip.so.1.1.1": "ee876c16ac69a096b1eedd40c5112ca2849e62fa1ae111759ca738c48bfd9b61",
+      "bin/libggml.so.1.1.1": "2e656482408a04b99993f4a0350890e5ff2f9f13d8fbe2b2e13840944bffe811",
+      "bin/libllama-common.so.1.1.0": "422a3f7f16d00fc532502729c9600809c71afca636b0fcb04457bd4bdd677623",
+      "bin/libllama-completion-impl.so": "dc46c9c70b12a9b7de27e0a235507643dbc5a4682a069fde076a3493095ba03a",
+      "bin/libllama-server-impl.so": "531b595da1a2eb948f9422fb3629abe44cc4b3eb777a60b02dd71054217cd87d",
+      "bin/libllama.so.1.1.0": "db25465731baba67925b05e58edcd3df7b1f9aaaad1f19e1d92da611850e57a4",
+      "bin/libmtmd.so.1.1.0": "6ccbb74efb1d91a0d9d1ea2b42530374f3b0148d32aaa054adcfd14ed4eacd0c",
+      "bin/llama-completion": "f39eb5d30d8db2678dc68a3894a476588ec289000401e287cb25dd1d3bb24b9d",
+      "bin/llama-server": "2ae3c58ca880f3a49473e313c36e44bba9bc1708eaeb9b672713d2acbc3e2be0"
+    },
+    "validation_bundle": {
+      "bin/libggml-base.so.1.1.1": "20b6f712da5ccd694c4b62c2f87b7bbc989b3ffcd3f9528163e4e4d73c482e5c",
+      "bin/libggml-cpu.so.1.1.1": "fbcc7d8eb1810be9198ed931bc8fe5968c75c45b67ff0b65eb43a91e579592d4",
+      "bin/libggml-hip.so.1.1.1": "bb9ecb91a5830d69c22dadff057617d5724adf176a6b629d49995890b411dc0f",
+      "bin/libggml.so.1.1.1": "e159d09663c6287407dc6cad5854a800799305257fd92540870a47622e5a24de",
+      "bin/test-backend-ops": "80bdb26fdba72184302941dcca96c632d80d4ef9eefbc00020ac3798fd10abe3",
+      "bin/test_wmma_indexed_bias_fa": "a2e036bbab2209eeb37d92cb8eb804266a7811df736cd855961311daa48788bd"
+    }
+  },
+  "verification_gaps": [
+    "llama.cpp cmake/build-info.cmake runs `git rev-parse --short HEAD` without `--dirty` and no `git status` snapshot was written into build_manifest.json at compile time, so clean-tree state during the 11-minute build window is supported by script/timestamp/diff evidence rather than cryptographically attested inside the ELF binary.",
+    "Full compiler stdout/stderr build logs for build-v3-combined-gfx1201 and build-v3-combined-val-gfx1201 were not persisted as separate log files on disk (though CMakeCache.txt, compile_commands.json, object/binary timestamps, and matching binary SHA-256 hashes remain intact).",
+    "Bit-for-bit binary reproducibility from a fresh rebuild was not re-tested because rebuilding is prohibited for this read-only handoff.",
+    "GGML_NATIVE=ON defaulted to ON, compiling libggml-cpu.so with -march=native against the build VM CPU (x86_64 Zen 4 with AVX-512); downstream users building portable binaries should consider -DGGML_NATIVE=OFF.",
+    "The validation bundle included an out-of-tree standalone C++ test binary (test_wmma_indexed_bias_fa) compiled manually against the validation build libraries; its source file was not part of commit 6117d0628."
+  ]
+}
