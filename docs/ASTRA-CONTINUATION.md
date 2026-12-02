@@ -14,6 +14,11 @@ The retained reference uses ISTA GSQ-RCO IQ3_S, 98,304 context tokens, one slot,
 - **Campaign 8:** Compact dual-head vocabulary was deferred: aggressive maps lacked evidence of retaining enough useful proposals, and the larger validated map's projected upside was under 0.17% on the stated assumptions. Keep V4 unfrozen.
 - **Campaign 9:** The first physical observer gate failed on a malformed measurement record. The GPU recovered; the matching document/cache comparison and cancellation challenge did not run. Timing evidence from the failed observer remains forensic, not positive qualification.
 
+## Closeout references and reproducibility
+
+- **Qualified timing reference:** Two frozen-V3 daily replays of the same 20-turn synthetic repository task took 31.312 s and 31.323 s (mean **31.3175 s**). Each produced 1,149 tokens and made 19 valid mock tool calls. These are two repeats of one task, not two distinct workflows. The 30.885 s and 30.849 s Campaign 9 diagnostic runs failed observer qualification; neither counts toward the performance baseline.
+- **Independent post-V3 source archive:** The local closeout manifest has 57 entries and verified on December 2. Its recorded fresh GYLF restore reproduced exact R2 commit `00b76822793a131c5dad2a998fa80e5ed90f23ea` and tree `b498f71b4a37f0a8aa777e4aedf382e0441be0ac`. Frozen V3 is the R2 commit’s grandparent, not its immediate parent. The Neon bundle in this GitHub repository restores V3 only. For the separate R2 bundle and its verification records, see `FINAL_CLOSEOUT/ASSETS.md` in the retained local closeout; its private operational artifacts are not mirrored here.
+
 ## Campaign 10 readiness
 
 Goal: compare two genuinely distinct Hermes reasoning controls on the same synthetic repository and admin cases, not raw completion text. Offline request/template verification mapped UI Ultra to wire `max` / template marker 0.99; High maps to 0.9. These are prompt markers, not token budgets. The frozen plan has 12 coding tasks, 12 admin tasks, 24 matched pairs, 48 primary attempts, and separate first-attempt grading by domain.
