@@ -1,0 +1,1331 @@
+diff --git a/ggml/src/ggml-cuda/concat.cu b/ggml/src/ggml-cuda/concat.cu
+index 0039ae483..7391f99f8 100644
+--- a/ggml/src/ggml-cuda/concat.cu
++++ b/ggml/src/ggml-cuda/concat.cu
+@@ -79,6 +79,107 @@ static void concat_cont_cuda(const T * x,
+     concat_cont<T, 2><<<num_blocks, CUDA_CONCAT_BLOCK_SIZE, 0, stream>>>(x, y, dst, ne00, ne01, ne02, ne0, ne1, ne2);
+ }
+ 
++template <typename T, int dim>
++static __device__ __forceinline__ void concat_non_cont_copy_elem(
++        const char * __restrict__ src0,
++        const char * __restrict__ src1,
++              char * __restrict__ dst,
++           int64_t   ne00,
++           int64_t   ne01,
++           int64_t   ne02,
++           int64_t   ne03,
++          uint64_t   nb00,
++          uint64_t   nb01,
++          uint64_t   nb02,
++          uint64_t   nb03,
++          uint64_t   nb10,
++          uint64_t   nb11,
++          uint64_t   nb12,
++          uint64_t   nb13,
++          uint64_t   nb0,
++          uint64_t   nb1,
++          uint64_t   nb2,
++          uint64_t   nb3,
++           int64_t   i0,
++           int64_t   i1,
++           int64_t   i2,
++           int64_t   i3) {
++    static_assert(dim >= 0 && dim <= 3, "dim must be in [0, 3]");
++
++    bool is_src0 = false;
++    if constexpr (dim == 0) {
++        is_src0 = i0 < ne00;
++    } else if constexpr (dim == 1) {
++        is_src0 = i1 < ne01;
++    } else if constexpr (dim == 2) {
++        is_src0 = i2 < ne02;
++    } else {
++        is_src0 = i3 < ne03;
++    }
++
++    const T * x;
++    if (is_src0) {
++        x = (const T *) (src0 + i3*nb03 + i2*nb02 + i1*nb01 + i0*nb00);
++    } else {
++        if constexpr (dim == 0) {
++            x = (const T *) (src1 + i3*nb13 + i2*nb12 + i1*nb11 + (i0 - ne00)*nb10);
++        } else if constexpr (dim == 1) {
++            x = (const T *) (src1 + i3*nb13 + i2*nb12 + (i1 - ne01)*nb11 + i0*nb10);
++        } else if constexpr (dim == 2) {
++            x = (const T *) (src1 + i3*nb13 + (i2 - ne02)*nb12 + i1*nb11 + i0*nb10);
++        } else {
++            x = (const T *) (src1 + (i3 - ne03)*nb13 + i2*nb12 + i1*nb11 + i0*nb10);
++        }
++    }
++
++    T * y = (T *) (dst + i3*nb3 + i2*nb2 + i1*nb1 + i0*nb0);
++    *y = *x;
++}
++
++// Flat 1D non-contiguous kernel for small dst->ne[0] (<= CUDA_CONCAT_BLOCK_SIZE / 2),
++// avoiding mostly-idle thread blocks when rows are much shorter than the block size.
++template <typename T, int dim>
++static __global__ void __launch_bounds__(CUDA_CONCAT_BLOCK_SIZE)
++    concat_non_cont_flat(
++        const char * __restrict__ src0,
++        const char * __restrict__ src1,
++              char * __restrict__ dst,
++           int64_t   ne00,
++           int64_t   ne01,
++           int64_t   ne02,
++           int64_t   ne03,
++          uint64_t   nb00,
++          uint64_t   nb01,
++          uint64_t   nb02,
++          uint64_t   nb03,
++          uint64_t   nb10,
++          uint64_t   nb11,
++          uint64_t   nb12,
++          uint64_t   nb13,
++          uint32_t   total,
++             uint3   ne0_fd,
++             uint3   ne1_fd,
++             uint3   ne2_fd,
++          uint64_t   nb0,
++          uint64_t   nb1,
++          uint64_t   nb2,
++          uint64_t   nb3) {
++    ggml_cuda_pdl_sync();
++    for (uint32_t idx = (uint32_t) blockIdx.x * blockDim.x + threadIdx.x; idx < total; idx += (uint32_t) blockDim.x * gridDim.x) {
++        const uint2 dm0 = fast_div_modulo(idx,   ne0_fd);
++        const uint2 dm1 = fast_div_modulo(dm0.x, ne1_fd);
++        const uint2 dm2 = fast_div_modulo(dm1.x, ne2_fd);
++
++        concat_non_cont_copy_elem<T, dim>(
++            src0, src1, dst,
++            ne00, ne01, ne02, ne03,
++            nb00, nb01, nb02, nb03,
++            nb10, nb11, nb12, nb13,
++            nb0, nb1, nb2, nb3,
++            dm0.y, dm1.y, dm2.y, dm2.x);
++    }
++}
++
+ // non-contiguous kernel (slow)
+ template <typename T, int dim>
+ static __global__ void __launch_bounds__(CUDA_CONCAT_BLOCK_SIZE)
+@@ -110,33 +211,19 @@ static __global__ void __launch_bounds__(CUDA_CONCAT_BLOCK_SIZE)
+           uint64_t   nb1,
+           uint64_t   nb2,
+           uint64_t   nb3) {
+-    static_assert(dim >= 0 && dim <= 3, "dim must be in [0, 3]");
+-
+     const int64_t i1 = blockIdx.x;
+ 
+-    const T * x;
+-
+     // gridDim.y and gridDim.z are capped at 65535, loop over the rest of ne2 and ne3
+     for (int64_t i3 = blockIdx.z; i3 < ne3; i3 += gridDim.z) {
+         for (int64_t i2 = blockIdx.y; i2 < ne2; i2 += gridDim.y) {
+             for (int64_t i0 = threadIdx.x; i0 < ne0; i0 += blockDim.x) {
+-                if (i0 < ne00 && i1 < ne01 && i2 < ne02 && i3 < ne03) {
+-                    x = (const T *)(src0 + i3*nb03 + i2*nb02 + i1*nb01 + i0*nb00);
+-                } else {
+-                    if constexpr (dim == 0) {
+-                        x = (const T *)(src1 + i3*nb13 + i2*nb12 + i1*nb11 + (i0 - ne00)*nb10);
+-                    } else if constexpr (dim == 1) {
+-                        x = (const T *)(src1 + i3*nb13 + i2*nb12 + (i1 - ne01)*nb11 + i0*nb10);
+-                    } else if constexpr (dim == 2) {
+-                        x = (const T *)(src1 + i3*nb13 + (i2 - ne02)*nb12 + i1*nb11 + i0*nb10);
+-                    } else if constexpr (dim == 3) {
+-                        x = (const T *)(src1 + (i3 - ne03)*nb13 + i2*nb12 + i1*nb11 + i0*nb10);
+-                    }
+-                }
+-
+-                T * y = (T *)(dst + i3*nb3 + i2*nb2 + i1*nb1 + i0*nb0);
+-
+-                *y = *x;
++                concat_non_cont_copy_elem<T, dim>(
++                    src0, src1, dst,
++                    ne00, ne01, ne02, ne03,
++                    nb00, nb01, nb02, nb03,
++                    nb10, nb11, nb12, nb13,
++                    nb0, nb1, nb2, nb3,
++                    i0, i1, i2, i3);
+             }
+         }
+     }
+@@ -166,16 +253,36 @@ static void concat_cuda(const ggml_tensor * src0, const ggml_tensor * src1, ggml
+     } else {
+         GGML_ASSERT(!ggml_is_quantized(src0->type));
+ 
+-        dim3 grid_dim(dst->ne[1], std::min<int64_t>(dst->ne[2], 65535), std::min<int64_t>(dst->ne[3], 65535));
++        const int64_t total_elems = ggml_nelements(dst);
++        const bool use_flat = dst->ne[0] <= CUDA_CONCAT_BLOCK_SIZE / 2
++            && total_elems > 0
++            && total_elems <= INT32_MAX;
++
+         auto launch_kernel = [&](auto dim) {
+-            concat_non_cont<T, dim><<<grid_dim, CUDA_CONCAT_BLOCK_SIZE, 0, stream>>>(
+-                (const char *) src0->data, (const char *) src1->data, (char *) dst->data,
+-                src0->ne[0], src0->ne[1], src0->ne[2], src0->ne[3],
+-                src0->nb[0], src0->nb[1], src0->nb[2], src0->nb[3],
+-                src1->ne[0], src1->ne[1], src1->ne[2], src1->ne[3],
+-                src1->nb[0], src1->nb[1], src1->nb[2], src1->nb[3],
+-                dst->ne[0], dst->ne[1], dst->ne[2], dst->ne[3],
+-                dst->nb[0], dst->nb[1], dst->nb[2], dst->nb[3]);
++            if (use_flat) {
++                const uint3 ne0_fd = init_fastdiv_values((uint64_t) dst->ne[0]);
++                const uint3 ne1_fd = init_fastdiv_values((uint64_t) dst->ne[1]);
++                const uint3 ne2_fd = init_fastdiv_values((uint64_t) dst->ne[2]);
++                const int flat_blocks = (int) std::min<int64_t>(
++                    (total_elems + CUDA_CONCAT_BLOCK_SIZE - 1) / CUDA_CONCAT_BLOCK_SIZE, 65535);
++                concat_non_cont_flat<T, dim><<<flat_blocks, CUDA_CONCAT_BLOCK_SIZE, 0, stream>>>(
++                    (const char *) src0->data, (const char *) src1->data, (char *) dst->data,
++                    src0->ne[0], src0->ne[1], src0->ne[2], src0->ne[3],
++                    src0->nb[0], src0->nb[1], src0->nb[2], src0->nb[3],
++                    src1->nb[0], src1->nb[1], src1->nb[2], src1->nb[3],
++                    (uint32_t) total_elems, ne0_fd, ne1_fd, ne2_fd,
++                    dst->nb[0], dst->nb[1], dst->nb[2], dst->nb[3]);
++            } else {
++                dim3 grid_dim(dst->ne[1], std::min<int64_t>(dst->ne[2], 65535), std::min<int64_t>(dst->ne[3], 65535));
++                concat_non_cont<T, dim><<<grid_dim, CUDA_CONCAT_BLOCK_SIZE, 0, stream>>>(
++                    (const char *) src0->data, (const char *) src1->data, (char *) dst->data,
++                    src0->ne[0], src0->ne[1], src0->ne[2], src0->ne[3],
++                    src0->nb[0], src0->nb[1], src0->nb[2], src0->nb[3],
++                    src1->ne[0], src1->ne[1], src1->ne[2], src1->ne[3],
++                    src1->nb[0], src1->nb[1], src1->nb[2], src1->nb[3],
++                    dst->ne[0], dst->ne[1], dst->ne[2], dst->ne[3],
++                    dst->nb[0], dst->nb[1], dst->nb[2], dst->nb[3]);
++            }
+         };
+         switch (dim) {
+             case 0:
+diff --git a/ggml/src/ggml-cuda/convert.cu b/ggml/src/ggml-cuda/convert.cu
+index 601c63232..4d8bb792d 100644
+--- a/ggml/src/ggml-cuda/convert.cu
++++ b/ggml/src/ggml-cuda/convert.cu
+@@ -40,14 +40,23 @@ static __global__ void dequantize_block(const void * __restrict__ vx, dst_t * __
+     }
+ }
+ 
+-template <bool need_check>
+-static __global__ void dequantize_block_q8_0_f16(const void * __restrict__ vx, half * __restrict__ y, const int64_t k) {
++// has_rows: rows of k elements, block (x, y) converts part y of row rows[x] (row 0 for x == n_rows, nothing for negative entries)
++template <bool need_check, bool has_rows>
++static __global__ void dequantize_block_q8_0_f16(const void * __restrict__ vx, half * __restrict__ y, const int64_t k,
++        const int32_t * __restrict__ rows, const int64_t n_rows) {
+ #if __CUDA_ARCH__ >= GGML_CUDA_CC_PASCAL
+     constexpr int nint = CUDA_Q8_0_NE_ALIGN/sizeof(int) + WARP_SIZE;
+ 
+-    const int64_t   i0 = CUDA_Q8_0_NE_ALIGN*blockIdx.x;
+-    const int * x0 = ((int *) vx) + blockIdx.x * nint;
+-    half2 * y2 = (half2 *) (y + i0);
++    const int64_t i01   = has_rows && blockIdx.x < n_rows ? rows[blockIdx.x] : 0;
++    const int64_t ipart = has_rows ? blockIdx.y : blockIdx.x;
++
++    if (i01 < 0) {
++        return; // padding
++    }
++
++    const int64_t   i0 = CUDA_Q8_0_NE_ALIGN*ipart;
++    const int * x0 = ((int *) vx) + i01*(k/QK8_0)*sizeof(block_q8_0)/sizeof(int) + ipart * nint;
++    half2 * y2 = (half2 *) (y + i01*k + i0);
+ 
+     __shared__ int vals[nint];
+ 
+@@ -76,7 +85,7 @@ static __global__ void dequantize_block_q8_0_f16(const void * __restrict__ vx, h
+         y2[iy/2 + threadIdx.x] = __hmul2(make_half2(qs.x, qs.y), __half2half2(d));
+     }
+ #else
+-    GGML_UNUSED_VARS(vx, y, k);
++    GGML_UNUSED_VARS(vx, y, k, rows, n_rows);
+     NO_DEVICE_CODE;
+ #endif // __CUDA_ARCH__ >= GGML_CUDA_CC_PASCAL
+ }
+@@ -268,10 +277,31 @@ static void dequantize_block_q8_0_f16_cuda(const void * __restrict__ vx, half *
+     const int num_blocks = (k + CUDA_Q8_0_NE_ALIGN - 1) / CUDA_Q8_0_NE_ALIGN;
+     if (k % CUDA_Q8_0_NE_ALIGN == 0) {
+         const bool need_check = false;
+-        dequantize_block_q8_0_f16<need_check><<<num_blocks, WARP_SIZE, 0, stream>>>(vx, y, k);
++        dequantize_block_q8_0_f16<need_check, false><<<num_blocks, WARP_SIZE, 0, stream>>>(vx, y, k, nullptr, 0);
++    } else {
++        const bool need_check = true;
++        dequantize_block_q8_0_f16<need_check, false><<<num_blocks, WARP_SIZE, 0, stream>>>(vx, y, k, nullptr, 0);
++    }
++}
++
++// for ne01 contiguous rows of ne00 elements, converts only the rows in rows[0..n_rows) and row 0
++static void dequantize_block_q8_0_f16_rows_cuda(const void * vx, half * y, const int64_t ne00, const int64_t ne01,
++        const int32_t * rows, const int64_t n_rows, cudaStream_t stream) {
++    const int64_t nparts     = (ne00 + CUDA_Q8_0_NE_ALIGN - 1) / CUDA_Q8_0_NE_ALIGN;
++    const int64_t nparts_all = (ne00*ne01 + CUDA_Q8_0_NE_ALIGN - 1) / CUDA_Q8_0_NE_ALIGN;
++    // convert all of the data if that needs fewer blocks (not elements), so this never launches more blocks than the full conversion
++    // the kernel reads int so a row has to start at a multiple of sizeof(int)
++    if ((n_rows + 1)*nparts >= nparts_all || nparts > 65535 || (ne00/QK8_0*sizeof(block_q8_0)) % sizeof(int) != 0) {
++        dequantize_block_q8_0_f16_cuda(vx, y, ne00*ne01, stream);
++        return;
++    }
++    const dim3 num_blocks(n_rows + 1, nparts, 1);
++    if (ne00 % CUDA_Q8_0_NE_ALIGN == 0) {
++        const bool need_check = false;
++        dequantize_block_q8_0_f16<need_check, true><<<num_blocks, WARP_SIZE, 0, stream>>>(vx, y, ne00, rows, n_rows);
+     } else {
+         const bool need_check = true;
+-        dequantize_block_q8_0_f16<need_check><<<num_blocks, WARP_SIZE, 0, stream>>>(vx, y, k);
++        dequantize_block_q8_0_f16<need_check, true><<<num_blocks, WARP_SIZE, 0, stream>>>(vx, y, ne00, rows, n_rows);
+     }
+ }
+ 
+@@ -673,6 +703,13 @@ to_fp32_cuda_t ggml_get_to_fp32_cuda(ggml_type type) {
+     }
+ }
+ 
++to_fp16_rows_cuda_t ggml_get_to_fp16_rows_cuda(ggml_type type) {
++    if (type == GGML_TYPE_Q8_0 && fp16_available(ggml_cuda_info().devices[ggml_cuda_get_device()].cc)) {
++        return dequantize_block_q8_0_f16_rows_cuda;
++    }
++    return nullptr;
++}
++
+ to_fp16_nc_cuda_t ggml_get_to_fp16_nc_cuda(ggml_type type) {
+     switch (type) {
+         case GGML_TYPE_F32:
+diff --git a/ggml/src/ggml-cuda/convert.cuh b/ggml/src/ggml-cuda/convert.cuh
+index fb2a1b3bc..53bdb86d4 100644
+--- a/ggml/src/ggml-cuda/convert.cuh
++++ b/ggml/src/ggml-cuda/convert.cuh
+@@ -31,6 +31,12 @@ to_fp32_nc_cuda_t ggml_get_to_fp32_nc_cuda(ggml_type type);
+ to_fp16_nc_cuda_t ggml_get_to_fp16_nc_cuda(ggml_type type);
+ to_bf16_nc_cuda_t ggml_get_to_bf16_nc_cuda(ggml_type type);
+ 
++// for ne01 contiguous rows of ne00 elements, converts only the rows in rows[0..n_rows) and row 0, negative entries are skipped
++typedef void (*to_fp16_rows_cuda_t)(const void * x, half * y,
++    int64_t ne00, int64_t ne01, const int32_t * rows, int64_t n_rows, cudaStream_t stream);
++
++to_fp16_rows_cuda_t ggml_get_to_fp16_rows_cuda(ggml_type type);
++
+ template<typename dst_t, typename src_t>
+  __host__ __device__ inline dst_t ggml_cuda_cast(src_t x) {
+     if constexpr (std::is_same_v<dst_t, src_t>) {
+diff --git a/ggml/src/ggml-cuda/fattn-common.cuh b/ggml/src/ggml-cuda/fattn-common.cuh
+index c9f212fbe..a7119f44c 100644
+--- a/ggml/src/ggml-cuda/fattn-common.cuh
++++ b/ggml/src/ggml-cuda/fattn-common.cuh
+@@ -1373,8 +1373,16 @@ void launch_fattn(
+         GGML_ASSERT(f16_extra.K != 0);
+         half * K_f16 = (half *) f16_extra.K;
+         if (ggml_is_contiguously_allocated(K)) {
+-            to_fp16_cuda_t to_fp16 = ggml_get_to_fp16_cuda(K->type);
+-            to_fp16(K_data, K_f16, ggml_nelements(K), main_stream);
++            // with kv_rows the kernel reads only the listed rows and row 0 (for padding), so convert only those
++            const to_fp16_rows_cuda_t to_fp16_rows = kv_rows && nb12*bs == K->ne[0]*ts && nb11 == K->ne[2]*nb12 ?
++                ggml_get_to_fp16_rows_cuda(K->type) : nullptr;
++            if (to_fp16_rows) {
++                to_fp16_rows(K_data, K_f16, K->ne[0]*K->ne[2], K->ne[1],
++                    (const int32_t *) kv_rows->data, ggml_nelements(kv_rows), main_stream);
++            } else {
++                to_fp16_cuda_t to_fp16 = ggml_get_to_fp16_cuda(K->type);
++                to_fp16(K_data, K_f16, ggml_nelements(K), main_stream);
++            }
+ 
+             nb11 = nb11*bs*sizeof(half)/ts;
+             nb12 = nb12*bs*sizeof(half)/ts;
+@@ -1407,8 +1415,15 @@ void launch_fattn(
+             GGML_ASSERT(f16_extra.V != 0);
+             half * V_f16 = (half *) f16_extra.V;
+             if (ggml_is_contiguously_allocated(V)) {
+-                to_fp16_cuda_t to_fp16 = ggml_get_to_fp16_cuda(V->type);
+-                to_fp16(V_data, V_f16, ggml_nelements(V), main_stream);
++                const to_fp16_rows_cuda_t to_fp16_rows = kv_rows && nb22*bs == V->ne[0]*ts && nb21 == V->ne[2]*nb22 ?
++                    ggml_get_to_fp16_rows_cuda(V->type) : nullptr;
++                if (to_fp16_rows) {
++                    to_fp16_rows(V_data, V_f16, V->ne[0]*V->ne[2], V->ne[1],
++                        (const int32_t *) kv_rows->data, ggml_nelements(kv_rows), main_stream);
++                } else {
++                    to_fp16_cuda_t to_fp16 = ggml_get_to_fp16_cuda(V->type);
++                    to_fp16(V_data, V_f16, ggml_nelements(V), main_stream);
++                }
+                 V_data = (char *) V_f16;
+ 
+                 nb21 = nb21*bs*sizeof(half)/ts;
+diff --git a/ggml/src/ggml-cuda/fattn-vec.cuh b/ggml/src/ggml-cuda/fattn-vec.cuh
+index bbe6901ee..ea68ea64c 100644
+--- a/ggml/src/ggml-cuda/fattn-vec.cuh
++++ b/ggml/src/ggml-cuda/fattn-vec.cuh
+@@ -574,6 +574,11 @@ void ggml_cuda_flash_attn_ext_vec_case_impl(ggml_backend_cuda_context & ctx, ggm
+     const int nthreads = ggml_cuda_fattn_vec_get_nthreads_host(cc);
+     const int nwarps   = nthreads / WARP_SIZE;
+     fattn_kernel_t fattn_kernel = flash_attn_ext_vec<D, cols_per_block, type_K, type_V, use_logit_softcap, false, false>;
++    if constexpr (cols_per_block == 1 && !use_logit_softcap) {
++        if (dst->src[5]) {
++            fattn_kernel = flash_attn_ext_vec<D, cols_per_block, type_K, type_V, use_logit_softcap, false, true>;
++        }
++    }
+     if constexpr (cols_per_block == 1 && (D == 64 || D == 128) && !use_logit_softcap) {
+         if (ggml_flash_attn_ext_has_indexed_bias(dst)) {
+             fattn_kernel = dst->src[5] ? flash_attn_ext_vec<D, cols_per_block, type_K, type_V, use_logit_softcap, true, true>
+@@ -594,6 +599,9 @@ void ggml_cuda_flash_attn_ext_vec_case(ggml_backend_cuda_context & ctx, ggml_ten
+     float logit_softcap;
+     memcpy(&logit_softcap, (const float *) KQV->op_params + 2, sizeof(float));
+ 
++    // the kv_rows variant exists for one query per sequence without softcap
++    GGML_ASSERT(!dst->src[5] || (Q->ne[1] == 1 && logit_softcap == 0.0f));
++
+     if (Q->ne[1] == 1) {
+         constexpr int cols_per_block = 1;
+         if (logit_softcap == 0.0f) {
+diff --git a/ggml/src/ggml-cuda/fattn.cu b/ggml/src/ggml-cuda/fattn.cu
+index 1dba68b79..c3adb013a 100644
+--- a/ggml/src/ggml-cuda/fattn.cu
++++ b/ggml/src/ggml-cuda/fattn.cu
+@@ -724,10 +724,23 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
+         }
+     }
+ 
+-    // without a bias only the MMA kernel reads K/V through kv_rows
++    // without a bias only the MMA and vec kernels read K/V through kv_rows
+     if (kv_rows) {
+-        return GGML_CUDA_CC_IS_NVIDIA(cc) && turing_mma_available(cc) && mask && Q->ne[0] != 40 && Q->ne[0] != 72 ?
+-            BEST_FATTN_KERNEL_MMA_F16 : BEST_FATTN_KERNEL_NONE;
++        if (!(GGML_CUDA_CC_IS_NVIDIA(cc) && turing_mma_available(cc) && mask)) {
++            return BEST_FATTN_KERNEL_NONE;
++        }
++        float logit_softcap = 0.0f;
++        memcpy(&logit_softcap, (const float *) KQV->op_params + 2, sizeof(float));
++
++        // the vec kernel reads quantized/bf16/f8 K/V in place, the MMA kernel would convert the whole cache to f16
++        // only for K/V pairs with a compiled vec kernel, the f16 fallback of the vec kernel also converts the whole cache
++        const bool vec_rows = n_kv % FATTN_KQ_STRIDE == 0 &&
++            (K->type != GGML_TYPE_F16 || V->type != GGML_TYPE_F16) && K->type != GGML_TYPE_F32 && V->type != GGML_TYPE_F32 &&
++            Q->ne[1] == 1 && logit_softcap == 0.0f && ggml_cuda_get_fattn_vec_case(Q->ne[0], K->type, V->type) != nullptr;
++        if (vec_rows) {
++            return BEST_FATTN_KERNEL_VEC;
++        }
++        return Q->ne[0] != 40 && Q->ne[0] != 72 ? BEST_FATTN_KERNEL_MMA_F16 : BEST_FATTN_KERNEL_NONE;
+     }
+ 
+     // For small batch sizes the vector kernel may be preferable over the kernels optimized for large batch sizes:
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 343857579..4681b330f 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -1876,6 +1876,13 @@ static int ggml_cuda_try_fuse_short_conv(ggml_backend_cuda_context * cuda_ctx, g
+     // and cur at a token right before it writes dst there, so dst may be either of them in place when one thread has
+     // the whole sequence; any other overlap is rejected
+     const bool cur_in_place = cur->data == dst->data;
++    // one thread runs the whole sequence of a channel, so it reads all its inputs before it writes any output
++    const bool one_run      = cur_in_place || Ts <= 8;
++    // with the recurrent states read in place from the cache, past is the cell itself: a thread reads the K - 1 past
++    // values of its channel into registers before it stores the new ones at the same addresses, so the exact alias is
++    // safe when one thread has the whole sequence
++    const bool past_is_cell = one_run && kw == 1 && past->data == cell->data &&
++        past->nb[1] == (size_t) ch_s*sizeof(float) && past->nb[2] == (size_t) seq_s*sizeof(float);
+     if ((cur_in_place && Ts > 64) || (!cur_in_place && ggml_cuda_tensors_overlap(cur, dst)) ||
+         (resid && resid->data != dst->data && ggml_cuda_tensors_overlap(resid, dst)) ||
+         ggml_cuda_tensors_overlap(cell, dst) || (resid && ggml_cuda_tensors_overlap(resid, cell))) {
+@@ -1883,6 +1890,9 @@ static int ggml_cuda_try_fuse_short_conv(ggml_backend_cuda_context * cuda_ctx, g
+     }
+     for (const ggml_tensor * t : { cell, (const ggml_tensor *) dst }) {
+         for (const ggml_tensor * src : { past, w, dyn }) {
++            if (t == cell && src == past && past_is_cell) {
++                continue;
++            }
+             if (src && ggml_cuda_tensors_overlap(t, src)) {
+                 return 0;
+             }
+@@ -1908,7 +1918,7 @@ static int ggml_cuda_try_fuse_short_conv(ggml_backend_cuda_context * cuda_ctx, g
+     args.state_ch_s   = ch_s;
+     args.state_seq_s  = seq_s;
+     args.kw           = kw;
+-    args.run          = cur_in_place || Ts <= 8 ? Ts : 1;
++    args.run          = one_run ? Ts : 1;
+     args.C            = C;
+     args.K            = K;
+     args.Ts           = Ts;
+diff --git a/ggml/src/ggml-cuda/getrows.cu b/ggml/src/ggml-cuda/getrows.cu
+index 09b7f02b8..fd6adacbe 100644
+--- a/ggml/src/ggml-cuda/getrows.cu
++++ b/ggml/src/ggml-cuda/getrows.cu
+@@ -13,7 +13,7 @@ static __global__ void k_get_rows(
+ 
+     ggml_cuda_pdl_sync();
+     for (int64_t z = blockIdx.z; z < ne11*(int64_t)ne12_fdv.z; z += gridDim.z) {
+-        for (int64_t i00 = 2*(blockIdx.y*blockDim.x + threadIdx.x); i00 < ne00; i00 += gridDim.y*blockDim.x) {
++        for (int64_t i00 = 2*(blockIdx.y*blockDim.x + threadIdx.x); i00 < ne00; i00 += 2*gridDim.y*blockDim.x) {
+             // The x and y dimensions of the grid are swapped because the maximum allowed grid size for x is higher.
+             const int i10 =  blockIdx.x;
+             const uint2 dm  = fast_div_modulo((uint32_t)z, ne12_fdv);
+diff --git a/ggml/src/ggml-cuda/inkling2.cu b/ggml/src/ggml-cuda/inkling2.cu
+index b96270396..9b40c3ba4 100644
+--- a/ggml/src/ggml-cuda/inkling2.cu
++++ b/ggml/src/ggml-cuda/inkling2.cu
+@@ -161,9 +161,41 @@ void ggml_cuda_op_short_conv(ggml_backend_cuda_context & ctx, const ggml_cuda_sh
+     }
+ }
+ 
++// ggml_cuda_memcpy_1 is not used here: its __restrict__ pointers give read-only loads, which are not safe with PDL
++template <int VEC>
++static __device__ __forceinline__ void depth_mix_load(float (&v)[VEC], const float * x) {
++    static_assert(VEC == 1 || VEC == 4, "depth_mix: VEC must be 1 or 4");
++    if constexpr (VEC == 4) {
++        const float4 x4 = *(const float4 *) x;
++        v[0] = x4.x;
++        v[1] = x4.y;
++        v[2] = x4.z;
++        v[3] = x4.w;
++    } else {
++        v[0] = x[0];
++    }
++}
++
++// the VEC elements are stride apart, they take one access only when they are adjacent
++template <int VEC>
++static __device__ __forceinline__ void depth_mix_store(float * x, const float (&v)[VEC], const int stride) {
++    static_assert(VEC == 1 || VEC == 4, "depth_mix: VEC must be 1 or 4");
++    if constexpr (VEC == 4) {
++        if (stride == 1) {
++            *(float4 *) x = make_float4(v[0], v[1], v[2], v[3]);
++            return;
++        }
++    }
++#pragma unroll
++    for (int j = 0; j < VEC; ++j) {
++        x[j*stride] = v[j];
++    }
++}
++
+ // one block per (query, token): the dot products of the B stack rows and of cur with the query, the softmax over the
+ // B + 1 rows and the weighted sum; the norm of cur is a scale of its dot product
+-template <int block_size>
++// a thread takes VEC adjacent elements per access, VEC = 4 needs n % 4 == 0 and 16 byte aligned rows
++template <int block_size, int VEC>
+ static __global__ void depth_mix_f32(
+         const float * stack, const float * cur, const float * query, float * dst, const int n, const int B, const int Q,
+         const int64_t stack_s1, const int64_t stack_s2, const int64_t cur_s1, const int64_t query_s1,
+@@ -191,17 +223,27 @@ static __global__ void depth_mix_f32(
+ 
+     ggml_cuda_pdl_sync();
+ 
+-    for (int i = tid; i < n; i += block_size) {
+-        const float qi = qv[i];
++    for (int i = tid*VEC; i < n; i += block_size*VEC) {
++        float qi[VEC];
++        depth_mix_load(qi, qv + i);
+ #pragma unroll
+         for (int r = 0; r < MAX; ++r) {
+             if (r < B) {
+-                acc[r] += st[r*stack_s1 + i]*qi;
++                float si[VEC];
++                depth_mix_load(si, st + r*stack_s1 + i);
++#pragma unroll
++                for (int j = 0; j < VEC; ++j) {
++                    acc[r] += si[j]*qi[j];
++                }
+             }
+         }
+-        const float xi = xc[i];
+-        acc[MAX]     += xi*qi;
+-        acc[MAX + 1] += xi*xi;
++        float xi[VEC];
++        depth_mix_load(xi, xc + i);
++#pragma unroll
++        for (int j = 0; j < VEC; ++j) {
++            acc[MAX]     += xi[j]*qi[j];
++            acc[MAX + 1] += xi[j]*xi[j];
++        }
+     }
+ 
+     __shared__ float s_acc[NW][MAX + 2];
+@@ -255,16 +297,28 @@ static __global__ void depth_mix_f32(
+     }
+     p_cur *= inv*sc;
+ 
+-    for (int i = tid; i < n; i += block_size) {
+-        float o = 0.0f;
++    for (int i = tid*VEC; i < n; i += block_size*VEC) {
++        float o[VEC] = {0.0f};
+ #pragma unroll
+         for (int r = 0; r < MAX; ++r) {
+             if (r < B) {
+-                o += acc[r]*st[r*stack_s1 + i];
++                float si[VEC];
++                depth_mix_load(si, st + r*stack_s1 + i);
++#pragma unroll
++                for (int j = 0; j < VEC; ++j) {
++                    o[j] += acc[r]*si[j];
++                }
+             }
+         }
+-        o += p_cur*xc[i];
+-        dst[((int64_t) t*n + i)*Q + q] = o;
++        float xi[VEC];
++        depth_mix_load(xi, xc + i);
++#pragma unroll
++        for (int j = 0; j < VEC; ++j) {
++            o[j] += p_cur*xi[j];
++        }
++
++        // dst is [Q, n, T]
++        depth_mix_store(dst + ((int64_t) t*n + i)*Q + q, o, Q);
+     }
+ }
+ 
+@@ -280,11 +334,16 @@ void ggml_cuda_op_depth_mix(ggml_backend_cuda_context & ctx, const ggml_tensor *
+     GGML_ASSERT(ggml_is_contiguous(dst) && dst->ne[0] == Q && dst->ne[1] == n && dst->ne[2] == T);
+     GGML_ASSERT(T <= 65535 && Q <= 65535);
+ 
+-    const int  block_size = 256;
++    const int  block_size = 192;
+     const dim3 grid(Q, T, 1);
+ 
++    // 16 byte accesses: n, the row strides and the base addresses must be multiples of 4 floats
++    const bool use_vec4 = n % 4 == 0 && (stack->nb[1] | stack->nb[2] | cur->nb[2] | query->nb[1]) % 16 == 0 &&
++        ((uintptr_t) stack->data | (uintptr_t) cur->data | (uintptr_t) query->data | (uintptr_t) dst->data) % 16 == 0;
++    auto kernel = use_vec4 ? depth_mix_f32<block_size, 4> : depth_mix_f32<block_size, 1>;
++
+     const ggml_cuda_kernel_launch_params params(grid, dim3(block_size, 1, 1), 0, ctx.stream());
+-    ggml_cuda_kernel_launch(depth_mix_f32<block_size>, params,
++    ggml_cuda_kernel_launch(kernel, params,
+             (const float *) stack->data, (const float *) cur->data, (const float *) query->data, (float *) dst->data,
+             (int) n, (int) B, (int) Q,
+             (int64_t) (stack->nb[1]/sizeof(float)), (int64_t) (stack->nb[2]/sizeof(float)),
+@@ -292,51 +351,103 @@ void ggml_cuda_op_depth_mix(ggml_backend_cuda_context & ctx, const ggml_tensor *
+             norm_cur, eps, scale);
+ }
+ 
+-// one block per (rank row, token): the sums of squares of cur and msg and their dot products with the two halves of the row
+-template <int block_size>
++// one block per rank row across all T tokens (T <= 8): reads w_down once with VEC loads instead of T times
++template <int VEC>
++static __device__ __forceinline__ void loop_ctrl_load(float (&v)[VEC], const float * x) {
++    static_assert(VEC == 1 || VEC == 2 || VEC == 4, "loop_ctrl_load: VEC must be 1, 2, or 4");
++    if constexpr (VEC == 4) {
++        const float4 x4 = *(const float4 *) x;
++        v[0] = x4.x;
++        v[1] = x4.y;
++        v[2] = x4.z;
++        v[3] = x4.w;
++    } else if constexpr (VEC == 2) {
++        const float2 x2 = *(const float2 *) x;
++        v[0] = x2.x;
++        v[1] = x2.y;
++    } else {
++        v[0] = x[0];
++    }
++}
++
++template <int block_size, int VEC, int T_VAL>
+ static __global__ void loop_ctrl_down_f32(
+         const float * cur, const float * msg, const float * w, float * gate, const int n,
+         const int64_t cur_s1, const int64_t msg_s1, const int64_t w_s1, const int64_t gate_s1, const float eps) {
+     ggml_cuda_pdl_lc();
+-    const int r   = blockIdx.x;
+-    const int t   = blockIdx.y;
+-    const int tid = threadIdx.x;
++    constexpr int NW = block_size / WARP_SIZE;
++    const int r    = blockIdx.x;
++    const int tid  = threadIdx.x;
++    const int warp = tid / WARP_SIZE;
++    const int lane = tid % WARP_SIZE;
+ 
+-    const float * xc = cur + t*cur_s1;
+-    const float * xm = msg + t*msg_s1;
+-    const float * wr = w   + r*w_s1;
++    const float * wr = w + r*w_s1;
+ 
+     ggml_cuda_pdl_sync();
+ 
+-    float2 ss = make_float2(0.0f, 0.0f);
+-    float2 dd = make_float2(0.0f, 0.0f);
+-    for (int i = tid; i < n; i += block_size) {
+-        const float c = xc[i];
+-        const float m = xm[i];
+-        ss.x += c*c;
+-        ss.y += m*m;
+-        dd.x += wr[i]*c;
+-        dd.y += wr[n + i]*m;
++    float ss_c[T_VAL] = {0.0f};
++    float ss_m[T_VAL] = {0.0f};
++    float dd_c[T_VAL] = {0.0f};
++    float dd_m[T_VAL] = {0.0f};
++
++    for (int i = tid*VEC; i < n; i += block_size*VEC) {
++        float w0[VEC];
++        float w1[VEC];
++        loop_ctrl_load(w0, wr + i);
++        loop_ctrl_load(w1, wr + n + i);
++#pragma unroll
++        for (int t = 0; t < T_VAL; ++t) {
++            float c[VEC];
++            float m[VEC];
++            loop_ctrl_load(c, cur + t*cur_s1 + i);
++            loop_ctrl_load(m, msg + t*msg_s1 + i);
++#pragma unroll
++            for (int j = 0; j < VEC; ++j) {
++                ss_c[t] += c[j]*c[j];
++                ss_m[t] += m[j]*m[j];
++                dd_c[t] += w0[j]*c[j];
++                dd_m[t] += w1[j]*m[j];
++            }
++        }
+     }
+ 
+-    __shared__ float2 s_ss[32];
+-    __shared__ float2 s_dd[32];
+-    ss = block_reduce<block_reduce_method::SUM, block_size>(ss, s_ss);
+-    dd = block_reduce<block_reduce_method::SUM, block_size>(dd, s_dd);
++    __shared__ float s_acc[NW][4 * T_VAL];
++#pragma unroll
++    for (int t = 0; t < T_VAL; ++t) {
++        ss_c[t] = warp_reduce_sum(ss_c[t]);
++        ss_m[t] = warp_reduce_sum(ss_m[t]);
++        dd_c[t] = warp_reduce_sum(dd_c[t]);
++        dd_m[t] = warp_reduce_sum(dd_m[t]);
++        if (lane == 0) {
++            s_acc[warp][4*t + 0] = ss_c[t];
++            s_acc[warp][4*t + 1] = ss_m[t];
++            s_acc[warp][4*t + 2] = dd_c[t];
++            s_acc[warp][4*t + 3] = dd_m[t];
++        }
++    }
++    __syncthreads();
+ 
+-    if (tid == 0) {
+-        gate[t*gate_s1 + r] = rsqrtf(ss.x/n + eps)*dd.x + rsqrtf(ss.y/n + eps)*dd.y;
++    if (tid < T_VAL) {
++        float sc = 0.0f, sm = 0.0f, dc = 0.0f, dm = 0.0f;
++#pragma unroll
++        for (int ww = 0; ww < NW; ++ww) {
++            sc += s_acc[ww][4*tid + 0];
++            sm += s_acc[ww][4*tid + 1];
++            dc += s_acc[ww][4*tid + 2];
++            dm += s_acc[ww][4*tid + 3];
++        }
++        gate[tid*gate_s1 + r] = rsqrtf(sc/n + eps)*dc + rsqrtf(sm/n + eps)*dm;
+     }
+ }
+ 
+-// one warp per (output channel, token): the gain and forget dot products over the rank and the combine
++// one warp per output channel across all T tokens (T <= 8): reads wg and wf once with VEC loads instead of T times
++template <int T_VAL, int VEC>
+ static __global__ void loop_ctrl_up_f32(
+         const float * cur, const float * msg, const float * gate, const float * wg, const float * wf, float * dst,
+         const int n, const int rank, const int64_t cur_s1, const int64_t msg_s1, const int64_t gate_s1,
+         const int64_t wg_s1, const int64_t wf_s1, const int64_t dst_s1) {
+     ggml_cuda_pdl_lc();
+     const int i    = blockIdx.x*blockDim.y + threadIdx.y;
+-    const int t    = blockIdx.y;
+     const int lane = threadIdx.x;
+ 
+     ggml_cuda_pdl_sync();
+@@ -344,53 +455,100 @@ static __global__ void loop_ctrl_up_f32(
+         return;
+     }
+ 
+-    const float * gt = gate + t*gate_s1;
++    const float * wgi_row = wg + i*wg_s1;
++    const float * wfi_row = wf + i*wf_s1;
++
++    float g[T_VAL] = {0.0f};
++    float f[T_VAL] = {0.0f};
++    for (int k = lane*VEC; k < rank; k += WARP_SIZE*VEC) {
++        float wgv[VEC];
++        float wfv[VEC];
++        loop_ctrl_load(wgv, wgi_row + k);
++        loop_ctrl_load(wfv, wfi_row + k);
++#pragma unroll
++        for (int t = 0; t < T_VAL; ++t) {
++            float gv[VEC];
++            loop_ctrl_load(gv, gate + t*gate_s1 + k);
++#pragma unroll
++            for (int j = 0; j < VEC; ++j) {
++                g[t] += wgv[j]*gv[j];
++                f[t] += wfv[j]*gv[j];
++            }
++        }
++    }
+ 
+-    float g = 0.0f;
+-    float f = 0.0f;
+-    for (int k = lane; k < rank; k += WARP_SIZE) {
+-        const float x = gt[k];
+-        g += wg[i*wg_s1 + k]*x;
+-        f += wf[i*wf_s1 + k]*x;
++#pragma unroll
++    for (int t = 0; t < T_VAL; ++t) {
++        g[t] = warp_reduce_sum(g[t]);
++        f[t] = warp_reduce_sum(f[t]);
+     }
+-    g = warp_reduce_sum(g);
+-    f = warp_reduce_sum(f);
+ 
+     if (lane == 0) {
+-        const float c = cur[t*cur_s1 + i];
+-        const float m = msg[t*msg_s1 + i];
+-        const float a = __fsub_rn(c, __fmul_rn(tanhf(f), c));
+-        dst[t*dst_s1 + i] = __fadd_rn(a, __fmul_rn(tanhf(g), m));
++#pragma unroll
++        for (int t = 0; t < T_VAL; ++t) {
++            const float c = cur[t*cur_s1 + i];
++            const float m = msg[t*msg_s1 + i];
++            const float a = __fsub_rn(c, __fmul_rn(tanhf(f[t]), c));
++            dst[t*dst_s1 + i] = __fadd_rn(a, __fmul_rn(tanhf(g[t]), m));
++        }
+     }
+ }
+ 
+-void ggml_cuda_op_loop_ctrl(ggml_backend_cuda_context & ctx, const ggml_tensor * cur, const ggml_tensor * msg, float eps,
+-        const ggml_tensor * w_down, const ggml_tensor * w_gain, const ggml_tensor * w_forget, ggml_tensor * gate, ggml_tensor * dst) {
++template <int T_VAL>
++static void launch_loop_ctrl_t(
++        cudaStream_t stream, const ggml_tensor * cur, const ggml_tensor * msg, float eps,
++        const ggml_tensor * w_down, const ggml_tensor * w_gain, const ggml_tensor * w_forget,
++        ggml_tensor * gate, ggml_tensor * dst) {
+     const int64_t n    = cur->ne[0];
+-    const int64_t T    = cur->ne[1];
+     const int64_t rank = w_down->ne[1];
+ 
+-    GGML_ASSERT(cur->nb[0] == sizeof(float) && msg->nb[0] == sizeof(float) && gate->nb[0] == sizeof(float) && dst->nb[0] == sizeof(float));
+-    GGML_ASSERT(w_down->ne[0] == 2*n && w_gain->ne[0] == rank && w_forget->ne[0] == rank && w_gain->ne[1] == n && w_forget->ne[1] == n);
+-    GGML_ASSERT(T <= GGML_CUDA_LOOP_CTRL_MAX_TOKENS);
+-
+-    cudaStream_t stream = ctx.stream();
+-
+     {
+-        const int block_size = 256;
+-        const ggml_cuda_kernel_launch_params params(dim3(rank, T, 1), dim3(block_size, 1, 1), 0, stream);
+-        ggml_cuda_kernel_launch(loop_ctrl_down_f32<block_size>, params,
++        constexpr int block_size = 192;
++        const bool use_vec4 = (n % 4 == 0) &&
++            ((cur->nb[1] | msg->nb[1] | w_down->nb[1]) % 16 == 0) &&
++            (((uintptr_t) cur->data | (uintptr_t) msg->data | (uintptr_t) w_down->data) % 16 == 0);
++        auto kernel = use_vec4 ? loop_ctrl_down_f32<block_size, 4, T_VAL> : loop_ctrl_down_f32<block_size, 1, T_VAL>;
++        const ggml_cuda_kernel_launch_params params(dim3(rank, 1, 1), dim3(block_size, 1, 1), 0, stream);
++        ggml_cuda_kernel_launch(kernel, params,
+                 (const float *) cur->data, (const float *) msg->data, (const float *) w_down->data, (float *) gate->data, (int) n,
+                 (int64_t) (cur->nb[1]/sizeof(float)), (int64_t) (msg->nb[1]/sizeof(float)),
+                 (int64_t) (w_down->nb[1]/sizeof(float)), (int64_t) (gate->nb[1]/sizeof(float)), eps);
+     }
+     {
+-        const int rows_per_block = 8;
+-        const ggml_cuda_kernel_launch_params params(dim3((n + rows_per_block - 1)/rows_per_block, T, 1), dim3(WARP_SIZE, rows_per_block, 1), 0, stream);
+-        ggml_cuda_kernel_launch(loop_ctrl_up_f32, params,
++        constexpr int rows_per_block = 8;
++        const bool use_vec2 = (rank % 2 == 0) &&
++            ((gate->nb[1] | w_gain->nb[1] | w_forget->nb[1]) % 8 == 0) &&
++            (((uintptr_t) gate->data | (uintptr_t) w_gain->data | (uintptr_t) w_forget->data) % 8 == 0);
++        auto kernel = use_vec2 ? loop_ctrl_up_f32<T_VAL, 2> : loop_ctrl_up_f32<T_VAL, 1>;
++        const ggml_cuda_kernel_launch_params params(dim3((n + rows_per_block - 1)/rows_per_block, 1, 1), dim3(WARP_SIZE, rows_per_block, 1), 0, stream);
++        ggml_cuda_kernel_launch(kernel, params,
+                 (const float *) cur->data, (const float *) msg->data, (const float *) gate->data,
+                 (const float *) w_gain->data, (const float *) w_forget->data, (float *) dst->data, (int) n, (int) rank,
+                 (int64_t) (cur->nb[1]/sizeof(float)), (int64_t) (msg->nb[1]/sizeof(float)), (int64_t) (gate->nb[1]/sizeof(float)),
+                 (int64_t) (w_gain->nb[1]/sizeof(float)), (int64_t) (w_forget->nb[1]/sizeof(float)), (int64_t) (dst->nb[1]/sizeof(float)));
+     }
+ }
++
++void ggml_cuda_op_loop_ctrl(ggml_backend_cuda_context & ctx, const ggml_tensor * cur, const ggml_tensor * msg, float eps,
++        const ggml_tensor * w_down, const ggml_tensor * w_gain, const ggml_tensor * w_forget, ggml_tensor * gate, ggml_tensor * dst) {
++    const int64_t n    = cur->ne[0];
++    const int64_t T    = cur->ne[1];
++    const int64_t rank = w_down->ne[1];
++
++    GGML_ASSERT(cur->nb[0] == sizeof(float) && msg->nb[0] == sizeof(float) && gate->nb[0] == sizeof(float) && dst->nb[0] == sizeof(float));
++    GGML_ASSERT(w_down->ne[0] == 2*n && w_gain->ne[0] == rank && w_forget->ne[0] == rank && w_gain->ne[1] == n && w_forget->ne[1] == n);
++    GGML_ASSERT(T >= 1 && T <= GGML_CUDA_LOOP_CTRL_MAX_TOKENS);
++
++    cudaStream_t stream = ctx.stream();
++    switch (T) {
++        case 1: launch_loop_ctrl_t<1>(stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
++        case 2: launch_loop_ctrl_t<2>(stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
++        case 3: launch_loop_ctrl_t<3>(stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
++        case 4: launch_loop_ctrl_t<4>(stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
++        case 5: launch_loop_ctrl_t<5>(stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
++        case 6: launch_loop_ctrl_t<6>(stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
++        case 7: launch_loop_ctrl_t<7>(stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
++        case 8: launch_loop_ctrl_t<8>(stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
++        default: GGML_ABORT("unsupported T in ggml_cuda_op_loop_ctrl");
++    }
++}
+diff --git a/ggml/src/ggml-cuda/reduce_rows.cuh b/ggml/src/ggml-cuda/reduce_rows.cuh
+index 111fd838a..80cae88f6 100644
+--- a/ggml/src/ggml-cuda/reduce_rows.cuh
++++ b/ggml/src/ggml-cuda/reduce_rows.cuh
+@@ -33,6 +33,27 @@ static __device__ __forceinline__ float reduce_row_f32(const float * x, const in
+     return sum;
+ }
+ 
++#define CUDA_REDUCE_ROWS_SHORT_NCOLS 8
++
++template <bool norm>
++static __global__ void reduce_rows_f32_short(const float * x_ptr, float * dst_ptr, const int ncols, const int64_t nrows) {
++    const int64_t row = (int64_t) blockIdx.x*blockDim.x + threadIdx.x;
++
++    ggml_cuda_pdl_sync();
++    if (row >= nrows) {
++        return;
++    }
++
++    const float * GGML_CUDA_RESTRICT x = x_ptr + row*ncols;
++
++    float sum = 0.0f;
++    for (int i = 0; i < ncols; ++i) {
++        sum += x[i];
++    }
++
++    dst_ptr[row] = norm ? sum / ncols : sum;
++}
++
+ // Row reduction kernel template - compute sum (norm=false) or mean (norm=true)
+ template <bool norm>
+ static __global__ void reduce_rows_f32(const float * x_ptr, float * dst_ptr, const int ncols) {
+diff --git a/ggml/src/ggml-cuda/softmax.cu b/ggml/src/ggml-cuda/softmax.cu
+index 18929fcd9..3d9465391 100644
+--- a/ggml/src/ggml-cuda/softmax.cu
++++ b/ggml/src/ggml-cuda/softmax.cu
+@@ -142,6 +142,64 @@ static __global__ void soft_max_f32(
+     }
+ }
+ 
++#define CUDA_SOFT_MAX_SHORT_NCOLS 8
++
++template <typename T>
++static __global__ void soft_max_f32_short(
++        const float * x, const T * mask, const float * sinks, float * dst, const soft_max_params p,
++        const uint3 ne01_fdv, const uint3 ne02_fdv, const uint3 ne12_fdv, const uint3 ne13_fdv) {
++    const uint32_t rowx = blockIdx.x*blockDim.x + threadIdx.x;
++    if (rowx >= p.nrows_x) {
++        return;
++    }
++
++    const uint32_t i012 = fastdiv(rowx, ne01_fdv);
++    const uint32_t i01  = rowx - i012*ne01_fdv.z;
++    const uint32_t i03  = fastdiv(i012, ne02_fdv);
++    const uint32_t i02  = i012 - i03*ne02_fdv.z;
++
++    const uint32_t i12 = fastmodulo(i02, ne12_fdv);
++    const uint32_t i13 = fastmodulo(i03, ne13_fdv);
++
++    const int ncols = p.ncols;
++
++    x    += (int64_t) rowx*ncols;
++    mask += (i01*p.nb11 + i12*p.nb12 + i13*p.nb13) / sizeof(T) * (mask != nullptr);
++    dst  += (int64_t) rowx*ncols;
++
++    const float slope = get_alibi_slope(p.max_bias, i02, p.n_head_log2, p.m0, p.m1);
++
++    float vals[CUDA_SOFT_MAX_SHORT_NCOLS];
++    float max_val = sinks ? sinks[i02] : -INFINITY;
++
++#pragma unroll
++    for (int col = 0; col < CUDA_SOFT_MAX_SHORT_NCOLS; ++col) {
++        if (col < ncols) {
++            vals[col] = x[col]*p.scale + (mask ? slope*t2f32(mask[col]) : 0.0f);
++            max_val = max(max_val, vals[col]);
++        }
++    }
++
++    float sum = sinks ? expf(sinks[i02] - max_val) : 0.0f;
++
++#pragma unroll
++    for (int col = 0; col < CUDA_SOFT_MAX_SHORT_NCOLS; ++col) {
++        if (col < ncols) {
++            vals[col] = expf(vals[col] - max_val);
++            sum += vals[col];
++        }
++    }
++
++    const float inv_sum = 1.0f / sum;
++
++#pragma unroll
++    for (int col = 0; col < CUDA_SOFT_MAX_SHORT_NCOLS; ++col) {
++        if (col < ncols) {
++            dst[col] = vals[col]*inv_sum;
++        }
++    }
++}
++
+ template <int n_elem_per_thread = 0>
+ static __device__ void soft_max_f32_parallelize_cols_single_row(const float * __restrict__ x,
+                                                                 float * __restrict__ dst,
+@@ -392,6 +450,15 @@ static void soft_max_f32_cuda(const float *                                x,
+     int nth = WARP_SIZE;
+     const int64_t ncols_x = params.ncols;
+ 
++    if (ncols_x <= CUDA_SOFT_MAX_SHORT_NCOLS && params.nrows_x <= INT_MAX) {
++        const uint3 ne01_fdv = init_fastdiv_values(params.ne01);
++        const uint3 ne02_fdv = init_fastdiv_values(params.ne02);
++        const uint3 ne12_fdv = init_fastdiv_values(params.ne12);
++        const uint3 ne13_fdv = init_fastdiv_values(params.ne13);
++        soft_max_f32_short<<<(params.nrows_x + 255) / 256, 256, 0, stream>>>(x, mask, sinks, dst, params, ne01_fdv, ne02_fdv, ne12_fdv, ne13_fdv);
++        return;
++    }
++
+     while (nth < ncols_x && nth < CUDA_SOFT_MAX_BLOCK_SIZE) nth *= 2;
+     const dim3 block_dims(nth,     1, 1);
+     const dim3 block_nums(params.ne01, params.ne02, params.ne03);
+diff --git a/ggml/src/ggml-cuda/sumrows.cu b/ggml/src/ggml-cuda/sumrows.cu
+index aa8342b5f..a436078e5 100644
+--- a/ggml/src/ggml-cuda/sumrows.cu
++++ b/ggml/src/ggml-cuda/sumrows.cu
+@@ -4,6 +4,13 @@
+ void sum_rows_f32_cuda(const float * x, float * dst, const int ncols, const int nrows, cudaStream_t stream) {
+     const int  id  = ggml_cuda_get_device();
+     const int  nsm = ggml_cuda_info().devices[id].nsm;
++    if (ncols <= CUDA_REDUCE_ROWS_SHORT_NCOLS) {
++        const dim3 block_dims(256, 1, 1);
++        const dim3 block_nums((nrows + 255) / 256, 1, 1);
++        const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(block_nums, block_dims, 0, stream);
++        ggml_cuda_kernel_launch(reduce_rows_f32_short</*norm=*/false>, launch_params, x, dst, ncols, (int64_t) nrows);
++        return;
++    }
+     const dim3 block_nums(nrows, 1, 1);
+     if ((nrows / nsm) < 2) {
+         const dim3 block_dims(512, 1, 1);
+diff --git a/ggml/src/ggml-cuda/unary.cu b/ggml/src/ggml-cuda/unary.cu
+index b3b6aa48d..260b90e03 100644
+--- a/ggml/src/ggml-cuda/unary.cu
++++ b/ggml/src/ggml-cuda/unary.cu
+@@ -135,7 +135,11 @@ static void unary_cuda(const T * x, T * dst, const int k, cudaStream_t stream) {
+ }
+ 
+ template <float (*op)(float), typename T>
+-static __global__ void unary_op_kernel_strided(const T * x, T * dst, const int k,const int64_t ne00,const int64_t ne01,const int64_t ne02,const size_t nb00,const size_t nb01,const size_t nb02,const size_t nb03) {
++static __global__ void unary_op_kernel_strided(
++        const T * x, T * dst, const int k,
++        const int64_t ne00, const int64_t ne01, const int64_t ne02,
++        const size_t nb00, const size_t nb01, const size_t nb02, const size_t nb03,
++        const size_t nb0,  const size_t nb1,  const size_t nb2,  const size_t nb3) {
+     ggml_cuda_pdl_lc();
+     const int i = blockDim.x*blockIdx.x + threadIdx.x;
+ 
+@@ -149,17 +153,25 @@ static __global__ void unary_op_kernel_strided(const T * x, T * dst, const int k
+     const int64_t i2 = rem % ne02;
+     const int64_t i3 = rem / ne02;
+     const size_t src_byte_offset = i0 * nb00 + i1 * nb01 + i2 * nb02 + i3 * nb03;
+-    const T * src_ptr = (const T *)((const char *)x + src_byte_offset);
++    const size_t dst_byte_offset = i0 * nb0  + i1 * nb1  + i2 * nb2  + i3 * nb3;
++    const T * src_ptr = (const T *)((const char *)x   + src_byte_offset);
++          T * dst_ptr = (      T *)((      char *)dst + dst_byte_offset);
+ 
+     ggml_cuda_pdl_sync();
+-    dst[i] = ggml_cuda_cast<T>(op(ggml_cuda_cast<float>(*src_ptr)));
++    *dst_ptr = ggml_cuda_cast<T>(op(ggml_cuda_cast<float>(*src_ptr)));
+ }
+ 
+ template <float (*op)(float), typename T>
+-static void unary_cuda_strided(const T * x, T * dst, const int k,const int64_t ne00,const int64_t ne01,const int64_t ne02,const size_t nb00,const size_t nb01,const size_t nb02,const size_t nb03, cudaStream_t stream) {
++static void unary_cuda_strided(
++        const T * x, T * dst, const int k,
++        const int64_t ne00, const int64_t ne01, const int64_t ne02,
++        const size_t nb00, const size_t nb01, const size_t nb02, const size_t nb03,
++        const size_t nb0,  const size_t nb1,  const size_t nb2,  const size_t nb3,
++        cudaStream_t stream) {
+     const int num_blocks = (k + CUDA_NEG_BLOCK_SIZE - 1) / CUDA_NEG_BLOCK_SIZE;
+     const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params((dim3)num_blocks, CUDA_NEG_BLOCK_SIZE, 0, stream);
+-    ggml_cuda_kernel_launch(unary_op_kernel_strided<op, T>, launch_params, x, dst, k, ne00,ne01,ne02,nb00,nb01,nb02,nb03);
++    ggml_cuda_kernel_launch(unary_op_kernel_strided<op, T>, launch_params,
++        x, dst, k, ne00, ne01, ne02, nb00, nb01, nb02, nb03, nb0, nb1, nb2, nb3);
+ }
+ 
+ template <float (*op)(float)>
+@@ -172,8 +184,9 @@ void ggml_cuda_op_unary(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+ 
+     GGML_ASSERT(src0->type == GGML_TYPE_F32 || src0->type == GGML_TYPE_F16 || src0->type == GGML_TYPE_BF16);
+     GGML_ASSERT(src0->type == dst->type);
++    GGML_ASSERT(ggml_are_same_shape(src0, dst));
+ 
+-    if (ggml_is_contiguous(src0)) {
++    if (ggml_is_contiguous(src0) && ggml_is_contiguous(dst)) {
+         if (src0->type == GGML_TYPE_F16) {
+             unary_cuda<op>((const half *)src0_d, (half *)dst_d, ggml_nelements(src0), stream);
+         } else if (src0->type == GGML_TYPE_BF16) {
+@@ -185,15 +198,18 @@ void ggml_cuda_op_unary(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+         if (src0->type == GGML_TYPE_F16) {
+             unary_cuda_strided<op>((const half *)src0_d, (half *)dst_d, ggml_nelements(src0),
+                 src0->ne[0], src0->ne[1], src0->ne[2],
+-                src0->nb[0], src0->nb[1], src0->nb[2], src0->nb[3], stream);
++                src0->nb[0], src0->nb[1], src0->nb[2], src0->nb[3],
++                dst->nb[0],  dst->nb[1],  dst->nb[2],  dst->nb[3], stream);
+         } else if (src0->type == GGML_TYPE_BF16) {
+             unary_cuda_strided<op>((const nv_bfloat16 *)src0_d, (nv_bfloat16 *)dst_d, ggml_nelements(src0),
+                 src0->ne[0], src0->ne[1], src0->ne[2],
+-                src0->nb[0], src0->nb[1], src0->nb[2], src0->nb[3], stream);
++                src0->nb[0], src0->nb[1], src0->nb[2], src0->nb[3],
++                dst->nb[0],  dst->nb[1],  dst->nb[2],  dst->nb[3], stream);
+         } else {
+             unary_cuda_strided<op>((const float *)src0_d, (float *)dst_d, ggml_nelements(src0),
+                 src0->ne[0], src0->ne[1], src0->ne[2],
+-                src0->nb[0], src0->nb[1], src0->nb[2], src0->nb[3], stream);
++                src0->nb[0], src0->nb[1], src0->nb[2], src0->nb[3],
++                dst->nb[0],  dst->nb[1],  dst->nb[2],  dst->nb[3], stream);
+         }
+     }
+ }
+diff --git a/ggml/src/ggml-cuda/vendors/hip.h b/ggml/src/ggml-cuda/vendors/hip.h
+index a97233c1e..e4382db86 100644
+--- a/ggml/src/ggml-cuda/vendors/hip.h
++++ b/ggml/src/ggml-cuda/vendors/hip.h
+@@ -31,7 +31,7 @@ typedef uint64_t ggml_cuda_thread_mask_t;
+ #define CU_MEM_ALLOCATION_TYPE_PINNED hipMemAllocationTypePinned
+ #define CU_MEM_LOCATION_TYPE_DEVICE hipMemLocationTypeDevice
+ #define CU_MEM_ACCESS_FLAGS_PROT_READWRITE hipMemAccessFlagsProtReadWrite
+-#define CU_CHECK(fn) {hipError_t err = fn; if(err != hipSuccess) { GGML_ABORT("HipVMM Failure: %s\n", hipGetErrorString(err)); }}
++#define CU_CHECK(fn) do { hipError_t err_ = (fn); if (err_ != hipSuccess) { GGML_ABORT("HipVMM Failure: %s\n", hipGetErrorString(err_)); } } while (0)
+ #define cublasStrsmBatched hipblasStrsmBatched
+ #define cublasCreate hipblasCreate
+ #define cublasDestroy hipblasDestroy
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index 0d0d020fe..bf89cd170 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -2158,9 +2158,10 @@ struct test_unary : public test_case {
+     const ggml_type type;
+     const std::array<int64_t, 4> ne_a;
+     int v; // view (1 : non-contiguous a)
++    bool inplace;
+ 
+     std::string vars() override {
+-        return VARS_TO_STR3(type, ne_a, v);
++        return VARS_TO_STR4(type, ne_a, v, inplace);
+     }
+ 
+     double max_nmse_err(ggml_backend_t backend) override {
+@@ -2175,13 +2176,14 @@ struct test_unary : public test_case {
+     test_unary(ggml_unary_op op,
+             ggml_type type = GGML_TYPE_F32,
+             std::array<int64_t, 4> ne_a = {128, 2, 2, 2},
+-            int v = 0)
+-        : op(op), type(type), ne_a(ne_a), v(v) {}
++            int v = 0,
++            bool inplace = false)
++        : op(op), type(type), ne_a(ne_a), v(v), inplace(inplace) {}
+ 
+     ggml_tensor * build_graph(ggml_context * ctx) override {
+-        const bool grad_supported = op == GGML_UNARY_OP_ABS || op == GGML_UNARY_OP_SGN || op == GGML_UNARY_OP_NEG ||
++        const bool grad_supported = !inplace && (op == GGML_UNARY_OP_ABS || op == GGML_UNARY_OP_SGN || op == GGML_UNARY_OP_NEG ||
+             op == GGML_UNARY_OP_STEP || op == GGML_UNARY_OP_RELU || op == GGML_UNARY_OP_SILU ||
+-            op == GGML_UNARY_OP_EXPM1 || op == GGML_UNARY_OP_SOFTPLUS || op == GGML_UNARY_OP_SIGMOID || op == GGML_UNARY_OP_TANH;
++            op == GGML_UNARY_OP_EXPM1 || op == GGML_UNARY_OP_SOFTPLUS || op == GGML_UNARY_OP_SIGMOID || op == GGML_UNARY_OP_TANH);
+ 
+         ggml_tensor * a;
+         if (v & 1) {
+@@ -2206,7 +2208,7 @@ struct test_unary : public test_case {
+             ggml_set_name(a, "a");
+         }
+ 
+-        ggml_tensor * out = ggml_unary(ctx, a, op);
++        ggml_tensor * out = inplace ? ggml_unary_inplace(ctx, a, op) : ggml_unary(ctx, a, op);
+         ggml_set_name(out, "out");
+ 
+         return out;
+@@ -4926,11 +4928,13 @@ struct test_l2_clip : public test_case {
+ 
+ // the causal short conv of Inkling 2 as convolve() builds it: CONCAT(past, cur^T), the state store (a CPY of the last
+ // columns, or SET_ROWS of the windows of n_slots rollback slots), SSM_CONV, the optional input-dependent taps of H heads,
+-// the residual ADD and SCALE, and an optional residual add after it
++// the residual ADD and SCALE, and an optional residual add after it. with in_place, past is read from the state cell it
++// is stored to, as when the recurrent states are read in place from the cache
+ struct test_short_conv : public test_case {
+     const int64_t C, Ts, S, H, n_slots;
+     const bool    res;
+     const int64_t K; // the conv width
++    const bool    in_place;
+ 
+     std::vector<ggml_tensor *> verify;
+ 
+@@ -4943,11 +4947,12 @@ struct test_short_conv : public test_case {
+     std::vector<ggml_tensor *> fusion_test_nodes() override { return verify; }
+ 
+     std::string vars() override {
+-        return VARS_TO_STR7(C, Ts, S, H, n_slots, res, K);
++        return VARS_TO_STR8(C, Ts, S, H, n_slots, res, K, in_place);
+     }
+ 
+-    test_short_conv(int64_t C = 1024, int64_t Ts = 1, int64_t S = 1, int64_t H = 0, int64_t n_slots = 0, bool res = false, int64_t K = 4)
+-        : C(C), Ts(Ts), S(S), H(H), n_slots(n_slots), res(res), K(K) {}
++    test_short_conv(int64_t C = 1024, int64_t Ts = 1, int64_t S = 1, int64_t H = 0, int64_t n_slots = 0, bool res = false, int64_t K = 4,
++            bool in_place = false)
++        : C(C), Ts(Ts), S(S), H(H), n_slots(n_slots), res(res), K(K), in_place(in_place) {}
+ 
+     // the inputs only: the rollback windows are an overlapping view
+     void initialize_tensors(ggml_context * ctx) override {
+@@ -4964,7 +4969,6 @@ struct test_short_conv : public test_case {
+         const int64_t T  = Ts*S;
+ 
+         ggml_tensor * hist = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, K1, C + 64, S);
+-        ggml_tensor * past = ggml_view_3d(ctx, hist, K1, C, S, hist->nb[1], hist->nb[2], 32*hist->nb[1]);
+         ggml_tensor * cur  = ggml_scale(ctx, ggml_new_tensor_2d(ctx, GGML_TYPE_F32, C, T), 0.5f);
+         ggml_tensor * w    = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, K, C);
+         ggml_set_name(hist, "hist");
+@@ -4982,6 +4986,10 @@ struct test_short_conv : public test_case {
+         ggml_set_name(state, "state");
+         const size_t row_size = state->nb[1];
+ 
++        ggml_tensor * past = in_place ?
++            ggml_view_3d(ctx, state, K1, C, S, K1*sizeof(float), row_size, 32*K1*sizeof(float)) :
++            ggml_view_3d(ctx, hist, K1, C, S, hist->nb[1], hist->nb[2], 32*hist->nb[1]);
++
+         ggml_tensor * x = ggml_concat(ctx, past, ggml_transpose(ctx, ggml_reshape_3d(ctx, cur, C, Ts, S)), 0);
+ 
+         ggml_tensor * st;
+@@ -5028,6 +5036,8 @@ struct test_short_conv : public test_case {
+ struct test_depth_mix : public test_case {
+     const int64_t n, B, Q, T;
+     const bool    shared_norm;
++    const int64_t cur_pad;
++    const int64_t cur_off;
+ 
+     std::vector<ggml_tensor *> verify;
+ 
+@@ -5040,11 +5050,12 @@ struct test_depth_mix : public test_case {
+     std::vector<ggml_tensor *> fusion_test_nodes() override { return verify; }
+ 
+     std::string vars() override {
+-        return VARS_TO_STR5(n, B, Q, T, shared_norm);
++        return VARS_TO_STR7(n, B, Q, T, shared_norm, cur_pad, cur_off);
+     }
+ 
+-    test_depth_mix(int64_t n = 2304, int64_t B = 8, int64_t Q = 1, int64_t T = 1, bool shared_norm = false)
+-        : n(n), B(B), Q(Q), T(T), shared_norm(shared_norm) {}
++    test_depth_mix(int64_t n = 2304, int64_t B = 8, int64_t Q = 1, int64_t T = 1, bool shared_norm = false, int64_t cur_pad = 0,
++                    int64_t cur_off = 0)
++        : n(n), B(B), Q(Q), T(T), shared_norm(shared_norm), cur_pad(cur_pad), cur_off(cur_off) {}
+ 
+     double max_nmse_err() override {
+         return 5e-4;
+@@ -5053,12 +5064,16 @@ struct test_depth_mix : public test_case {
+     ggml_tensor * build_graph(ggml_context * ctx) override {
+         verify.clear();
+         ggml_tensor * stack = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, n, B, T);
+-        ggml_tensor * cur   = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, n, T);
++        ggml_tensor * cur   = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, n + cur_pad, T);
+         ggml_tensor * query = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, n, Q);
+         ggml_set_name(stack, "stack");
+         ggml_set_name(cur, "cur");
+ 
+-        ggml_tensor * norm = ggml_rms_norm(ctx, ggml_reshape_3d(ctx, cur, n, 1, T), 1e-6f);
++        // the rows of cur are cur_pad elements apart and start cur_off elements into the row (cur_off <= cur_pad)
++        ggml_tensor * cur_rows = cur_pad == 0 ? ggml_reshape_3d(ctx, cur, n, 1, T) :
++            ggml_view_3d(ctx, cur, n, 1, T, cur->nb[1], cur->nb[1], cur_off * sizeof(float));
++
++        ggml_tensor * norm = ggml_rms_norm(ctx, cur_rows, 1e-6f);
+         if (shared_norm) {
+             ggml_tensor * other = ggml_scale(ctx, norm, 2.0f);
+             if (gf) {
+@@ -12057,7 +12072,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+                     continue; // need extra params, separate test
+                 }
+                 test_cases.emplace_back(new test_unary((ggml_unary_op) op, type, { 128, 2, 2, 2 }, v));
++                test_cases.emplace_back(new test_unary((ggml_unary_op) op, type, { 128, 2, 2, 2 }, v, true));
+                 test_cases.emplace_back(new test_unary((ggml_unary_op) op, type, { 5, 7, 11, 13 }, v));
++                if (v == 1) {
++                    test_cases.emplace_back(new test_unary((ggml_unary_op) op, type, { 5, 7, 2, 2 }, v, true));
++                }
+                 if (type == GGML_TYPE_F16) {
+                     test_cases.emplace_back(new test_unary((ggml_unary_op) op, type, { 33, 2, 2, 2 }, v));
+                     test_cases.emplace_back(new test_unary((ggml_unary_op) op, type, { 65, 2, 2, 2 }, v));
+@@ -12177,15 +12196,34 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+         test_cases.emplace_back(new test_short_conv(256, 5, 2, 4, 0, true, K));
+         test_cases.emplace_back(new test_short_conv(256, 3, 1, 0, 6, false, K));
+     }
++    // past read in place from the state cell
++    for (int64_t H : { 0, 8 }) {
++        for (int64_t Ts : { 1, 3, 33 }) {
++            for (int64_t S : { 1, 2 }) {
++                test_cases.emplace_back(new test_short_conv(1024, Ts, S, H, 0, true, 4, true));
++            }
++        }
++    }
+     for (int64_t T : { 1, 3 }) {
+         for (int64_t Q : { 1, 3, 4 }) {
+-            for (int64_t B : { 1, 3, 12 }) {
++            for (int64_t B : { 1, 3, 12, 16 }) {
+                 test_cases.emplace_back(new test_depth_mix(2304, B, Q, T));
+             }
+         }
+         test_cases.emplace_back(new test_depth_mix(2304, 5, 3, T, true));
+         test_cases.emplace_back(new test_depth_mix(100, 2, 2, T));
+-    }
++        // around one block of elements, with and without n % 4 == 0
++        for (int64_t n : { 256, 257, 1001 }) {
++            test_cases.emplace_back(new test_depth_mix(n, 4, 1, T));
++            test_cases.emplace_back(new test_depth_mix(n, 4, 3, T));
++        }
++    }
++    test_cases.emplace_back(new test_depth_mix(2304, 4, 1, 1, true));
++    // rows of cur that are not 16 byte aligned
++    test_cases.emplace_back(new test_depth_mix(2304, 4, 1, 3, false, 1));
++    // rows of cur that are 16 byte apart but start 4 bytes off a 16 byte boundary: the scalar fallback on the base address
++    test_cases.emplace_back(new test_depth_mix(2304, 4, 1, 3, false, 4, 1));
++    test_cases.emplace_back(new test_depth_mix(2304, 4, 3, 3, false, 4, 1));
+     for (int64_t T : { 1, 4, 8 }) {
+         test_cases.emplace_back(new test_loop_ctrl(2304, 64, T));
+     }
+@@ -14278,6 +14316,18 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+         exponent <<= 1;
+     }
+ #endif
++    for (int64_t ne0 : {1, 3, 4, 8}) {
++        for (bool mask : {false, true}) {
++            for (bool sinks : {false, true}) {
++                for (float max_bias : {0.0f, 8.0f}) {
++                    if (!mask && max_bias > 0.0f) continue;
++                    test_cases.emplace_back(new test_soft_max(GGML_TYPE_F32, {ne0, 37, 2, 3}, mask, sinks, GGML_TYPE_F16, {1, 1}, 0.1f, max_bias));
++                }
++            }
++        }
++    }
++    test_cases.emplace_back(new test_soft_max(GGML_TYPE_F32, {4, 37, 2, 3}, true, true, GGML_TYPE_F16, {2, 3}, 0.1f, 8.0f));
++    test_cases.emplace_back(new test_soft_max(GGML_TYPE_F32, {4, 300000, 1, 1}, false, false, GGML_TYPE_F32, {1, 1}, 1.0f, 0.0f));
+     for (bool mask : {false, true}) {
+         for (bool sinks : {false, true}) {
+             for (float max_bias : {0.0f, 8.0f}) {
+@@ -14669,6 +14719,10 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+     test_cases.emplace_back(new test_sum_rows(GGML_TYPE_F32, { 33, 1, 1, 1 }));
+     test_cases.emplace_back(new test_sum_rows(GGML_TYPE_F32, { 33, 1024, 1, 1 }));
+     test_cases.emplace_back(new test_sum_rows(GGML_TYPE_F32, { 33, 256, 1, 1 }));
++    test_cases.emplace_back(new test_sum_rows(GGML_TYPE_F32, { 1, 37, 2, 3 }));
++    test_cases.emplace_back(new test_sum_rows(GGML_TYPE_F32, { 4, 37, 2, 3 }));
++    test_cases.emplace_back(new test_sum_rows(GGML_TYPE_F32, { 8, 37, 2, 3 }));
++    test_cases.emplace_back(new test_sum_rows(GGML_TYPE_F32, { 4, 300000, 1, 1 }));
+     test_cases.emplace_back(new test_sum_rows(GGML_TYPE_F32, { 17, 65537, 1, 1 }));
+     test_cases.emplace_back(new test_group_norm(GGML_TYPE_F32, {64, 64, 320, 1}));
+     test_cases.emplace_back(new test_group_norm(GGML_TYPE_F32, {9, 9, 1280, 1}));
+@@ -14984,6 +15038,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+             test_cases.emplace_back(new test_flash_attn_ext_kv_rows( 64, 4, 2, 3000, 768,  nb, n_slices, GGML_TYPE_Q8_0));
+             test_cases.emplace_back(new test_flash_attn_ext_kv_rows(512, 2, 8, 4096, 1024, nb, n_slices));
+             test_cases.emplace_back(new test_flash_attn_ext_kv_rows(256, 8, 2, 4096, 1280, nb, n_slices));
++            test_cases.emplace_back(new test_flash_attn_ext_kv_rows(512, 2, 8, 4096, 1024, nb, n_slices, GGML_TYPE_Q8_0));
++            test_cases.emplace_back(new test_flash_attn_ext_kv_rows(256, 8, 2, 8192, 1280, nb, n_slices, GGML_TYPE_Q8_0));
++        }
++    }
++    // decode: one token per slice, non-f16 K/V take the vec kernel
++    for (ggml_type type_KV : {GGML_TYPE_F16, GGML_TYPE_BF16, GGML_TYPE_Q8_0, GGML_TYPE_Q4_0}) {
++        for (int64_t n_slices : {1, 3, 8}) {
++            test_cases.emplace_back(new test_flash_attn_ext_kv_rows(256, 2, 12, 8192, 2304, 1, n_slices, type_KV));
++            test_cases.emplace_back(new test_flash_attn_ext_kv_rows(128, 4, 4, 5000, 512, 2, n_slices, type_KV));
+         }
+     }
+ 
+@@ -15563,6 +15626,10 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+         }
+     }
+ 
++    // small-ne0 non-contiguous shapes
++    test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {3, 8192, 4, 1}, 1, 0, 1));
++    test_cases.emplace_back(new test_concat(GGML_TYPE_F32, {3, 8192, 1, 1}, 61, 0, 16));
++
+     for (ggml_type type : { GGML_TYPE_F32, GGML_TYPE_F16 }) {
+         for (int64_t ne0 : { 64, 1024, 4096, 16384 }) {
+             test_cases.emplace_back(new test_concat(type, {ne0, 8, 256, 1}, 256, 2, 0));
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index ffc2b6464..a41c60214 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -4942,7 +4942,7 @@ private:
+                     accepted = server_sample_and_accept_synth(
+                             slot.smpl.get(), slot.ctx_tgt, spec_i_batch, slot.spec_draft,
+                             synth_probs, slot.spec_synth_rng, slot.spec_is_replay);
+-                } else if (slot.spec_is_replay && slot.use_spec_rejection()) {
++                } else if (slot.spec_is_replay) {
+                     accepted = server_accept_replay(slot.smpl.get(), slot.ctx_tgt, spec_i_batch, slot.spec_draft);
+                 } else if (use_rejection) {
+                     accepted = common_sampler_sample_and_accept_n_rejection(slot.smpl.get(), slot.ctx_tgt, spec_i_batch, slot.spec_draft, slot.spec_draft_q);

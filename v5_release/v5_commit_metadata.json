@@ -1,0 +1,39 @@
+{
+  "release_id": "v5_t3_loopctrl_gfx1201",
+  "promoted_date": "2026-12-03",
+  "base_v4_commit": "4cb56b2006739b2844fc28da1d2edd73d28c2352",
+  "base_v3_commit": "6117d06285161071f2f0017bb046a047e1d4945f",
+  "upstream_base_commit": "ec3dac264",
+  "v5_commit": "ce524843e84d4518491a6bd438092ad7121c2da3",
+  "v5_tree": "de8e8b5d97b1c1ae583be1c62e4bd223ba3568ad",
+  "build_host": "neon-bonsai-lab",
+  "target_gpu_arch": "gfx1201",
+  "toolchain_rocm": "TheRock 10.3.0a20261126",
+  "cmake_version": "4.5.1",
+  "upstream_cherry_picks": [
+    "84250b88e (#33227 hip: fix CU_CHECK macro shadowing causing infinite loop with VMM)",
+    "019951ec4 (#33187 CUDA: one thread per row for soft_max and sum_rows on short rows)",
+    "5b1ba66b5 (#32520 CUDA: read K/V through kv_rows in the vec flash attention kernel)",
+    "386e41466 (#33427 CUDA: optimize f16 conversion when using kv_rows)",
+    "6fd26a7ea (#33322 cuda: use dst strides in unary_op_kernel_strided)",
+    "a14280f11 (#33373 server: avoid re-verifying tokens on checkpoint replay at temp 0)",
+    "765002119 (#33140 CUDA: fix grid-stride loop step in k_get_rows)",
+    "111f42974 (#33504 CUDA: allow the short conv fusion when past is the state cell)",
+    "994cc45e3 (#33507 CUDA: vectorize Inkling 2 depth_mix with float4)",
+    "ff37ac728 (#33389 cuda: add flat 1D kernel for small-ne0 non-contiguous CONCAT)"
+  ],
+  "custom_patches_on_v4": [
+    "ce524843e (RDNA4: multi-token vectorized loop_ctrl for T<=8 in ggml/src/ggml-cuda/inkling2.cu)"
+  ],
+  "profiles": {
+    "daily_96k": "config/v5_profile_96k_b2048_ub1024_default.env",
+    "desktop_64k": "config/v5_profile_64k_b2048_ub1024_desktop.env",
+    "long_128k_q8q8": "config/v5_profile_128k_b2048_ub512_q8q8.env",
+    "long_128k_q8q4": "config/v5_profile_128k_b2048_ub1024_q8q4.env"
+  },
+  "runtime_fallbacks": {
+    "LLAMA_SERVER_FAST_CHECKPOINT": "0 restores upstream V3 prompt-checkpoint splitting",
+    "GGML_CUDA_FA_INDEXED_BIAS_FALLBACK": "1 restores scalar FA tile fallback",
+    "GGML_CUDA_MMVQ_MMID_MAX_BATCH_IQ2": "4 restores MMQ for IQ2_S/IQ2_XS at M>=5 (default 6/5)"
+  }
+}
