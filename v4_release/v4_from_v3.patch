@@ -1,0 +1,206 @@
+diff --git a/ggml/src/ggml-cuda/mmq-vec-dot.cuh b/ggml/src/ggml-cuda/mmq-vec-dot.cuh
+index a75dd046e..ef4edae41 100644
+--- a/ggml/src/ggml-cuda/mmq-vec-dot.cuh
++++ b/ggml/src/ggml-cuda/mmq-vec-dot.cuh
+@@ -162,7 +162,53 @@ static __device__ __forceinline__ void ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma(
+ 
+     const int i0 = (threadIdx.y / ntx) * rows_per_warp;
+ 
+-    for (int k01 = 0; k01 < MMQ_TILE_NE_K; k01 += QI8_0) {
++#if defined(AMD_WMMA_AVAILABLE)
++    constexpr bool rdna4_unroll1_q8 = (J == 32) && (
++        type == GGML_TYPE_IQ4_NL || type == GGML_TYPE_IQ3_XXS || type == GGML_TYPE_IQ3_S ||
++        type == GGML_TYPE_IQ2_XXS || type == GGML_TYPE_Q2_0);
++#else
++    constexpr bool rdna4_unroll1_q8 = false;
++#endif
++    if constexpr (rdna4_unroll1_q8) {
++#pragma unroll 1
++        for (int k01 = 0; k01 < MMQ_TILE_NE_K; k01 += QI8_0) {
++        const int k0 = k00 + k01;
++
++        tile_A A[ntx];
++#pragma unroll
++        for (int n = 0; n < ntx; ++n) {
++            load_ldmatrix(A[n], x_qs + (i0 + n*tile_A::I)*sram_stride + k0, sram_stride);
++        }
++
++#pragma unroll
++        for (int j0 = 0; j0 < J; j0 += ntx*tile_C::J) {
++            tile_B B;
++            load_ldmatrix(B, y_qs + j0*MMQ_TILE_Y_K + k01, MMQ_TILE_Y_K);
++
++            float dB;
++            const int j = j0 + tile_C::get_j(0);
++            if (ds_layout == MMQ_Q8_1_DS_LAYOUT_D4) {
++                dB = y_df[j*MMQ_TILE_Y_K + k01/QI8_1];
++            } else {
++                dB = __low2float(y_ds[j*MMQ_TILE_Y_K + k01/QI8_1]);
++            }
++
++#pragma unroll
++            for (int n = 0; n < ntx; ++n) {
++                tile_C C;
++                mma(C, A[n], B);
++
++#pragma unroll
++                for (int l = 0; l < tile_C::ne; ++l) {
++                    const int i = i0 + n*tile_A::I + tile_C::get_i(l);
++                    const float dA = x_df[i*sram_stride + k0/QI8_0];
++                    sum[(j0/tile_C::J + n)*tile_C::ne + l] += C.x[l]*dA*dB;
++                }
++            }
++        }
++        }
++    } else {
++        for (int k01 = 0; k01 < MMQ_TILE_NE_K; k01 += QI8_0) {
+         const int k0 = k00 + k01;
+ 
+         tile_A A[ntx];
+@@ -197,6 +243,7 @@ static __device__ __forceinline__ void ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma(
+                 }
+             }
+         }
++        }
+     }
+ #else
+     typedef tile<16, 8, int> tile_A;
+@@ -495,7 +542,45 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1> static __de
+ 
+     const int i0 = (threadIdx.y / ntx) * rows_per_warp;
+ 
+-    for (int k01 = 0; k01 < MMQ_TILE_NE_K; k01 += 4) {
++#if defined(AMD_WMMA_AVAILABLE)
++    constexpr bool rdna4_unroll2_iq2s = (type == GGML_TYPE_IQ2_S && J == 16);
++#else
++    constexpr bool rdna4_unroll2_iq2s = false;
++#endif
++    if constexpr (rdna4_unroll2_iq2s) {
++#pragma unroll 2
++        for (int k01 = 0; k01 < MMQ_TILE_NE_K; k01 += 4) {
++        const int k0 = k00 + k01;
++
++        tile_A A[ntx];
++#pragma unroll
++        for (int n = 0; n < ntx; ++n) {
++            load_ldmatrix(A[n], x_qs + (i0 + n*tile_A::I)*sram_stride + k0, sram_stride);
++        }
++
++#pragma unroll
++        for (int j0 = 0; j0 < J; j0 += ntx*tile_C::J) {
++            tile_B B;
++            load_ldmatrix(B, y_qs + j0*MMQ_TILE_Y_K + k01, MMQ_TILE_Y_K);
++
++            const int j = j0 + tile_C::get_j(0);
++            const float dB = y_df[j*MMQ_TILE_Y_K + k01/QI8_1];
++
++#pragma unroll
++            for (int n = 0; n < ntx; ++n) {
++                tile_C C;
++                mma(C, A[n], B);
++
++#pragma unroll
++                for (int l = 0; l < tile_C::ne; ++l) {
++                    const int i = i0 + n*tile_C::I + tile_C::get_i(l);
++                    sum[(j0/tile_C::J + n)*tile_C::ne + l] += C.x[l] * x_df[i*sram_stride + k0/4] * dB;
++                }
++            }
++        }
++        }
++    } else {
++        for (int k01 = 0; k01 < MMQ_TILE_NE_K; k01 += 4) {
+         const int k0 = k00 + k01;
+ 
+         tile_A A[ntx];
+@@ -524,6 +609,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1> static __de
+                 }
+             }
+         }
++        }
+     }
+ #elif defined(TURING_MMA_AVAILABLE)
+ 
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index a9040260c..ffc2b6464 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -4461,30 +4461,43 @@ private:
+                         }
+                         slot.prompt.tokens.push_back(cur_tok);
+ 
++                        // V4 default-on non-splitting prompt-end checkpointing (set LLAMA_SERVER_FAST_CHECKPOINT=0 for upstream fallback)
++                        static const bool fast_ckpt = []() {
++                            const char * e = getenv("LLAMA_SERVER_FAST_CHECKPOINT");
++                            return e == nullptr || e[0] != '0';
++                        }();
++
+                         // break at the last user message, or at user messages at least min step past the last checkpoint
+                         if (do_checkpoint && spans.is_user_start(slot.prompt.n_tokens())) {
+                             const auto pos = slot.prompt.n_tokens();
+                             const auto & checkpoints = slot.prompt.checkpoints;
++                            const bool skip_near_end = fast_ckpt && (slot.task->n_tokens() - pos <= n_batch);
+ 
+-                            if (pos == last_user_pos || checkpoints.empty() || pos > checkpoints.back()->n_tokens + params_base.checkpoint_min_step) {
++                            if (!skip_near_end && (pos == last_user_pos || checkpoints.empty() || pos > checkpoints.back()->n_tokens + params_base.checkpoint_min_step)) {
+                                 break;
+                             }
+                         }
+ 
+                         // process the last few tokens of the prompt separately in order to allow for a checkpoint to be created.
+                         // create checkpoints that many tokens before the end of the prompt:
+-                        //  - 4 + n_ubatch
++                        //  - 4 + n_ubatch (omitted under LLAMA_SERVER_FAST_CHECKPOINT=1 to avoid redundant mid-prompt splits)
+                         //  - 4
+                         // ref: https://github.com/ggml-org/llama.cpp/pull/20288
+                         if (do_checkpoint) {
+-                            static const int checkpoint_offsets[] = {4 + n_ubatch, 4};
+-
+                             bool should_break = false;
+-                            for (int offset : checkpoint_offsets) {
+-                                const int n_last = std::min(n_batch, offset);
++                            if (fast_ckpt) {
++                                const int n_last = std::min(n_batch, 4);
+                                 if (slot.task->n_tokens() == slot.prompt.n_tokens() + n_last) {
+                                     should_break = true;
+-                                    break;
++                                }
++                            } else {
++                                static const int checkpoint_offsets[] = {4 + n_ubatch, 4};
++                                for (int offset : checkpoint_offsets) {
++                                    const int n_last = std::min(n_batch, offset);
++                                    if (slot.task->n_tokens() == slot.prompt.n_tokens() + n_last) {
++                                        should_break = true;
++                                        break;
++                                    }
+                                 }
+                             }
+                             if (should_break) {
+@@ -4541,11 +4554,24 @@ private:
+                     // do not checkpoint after mtmd chunks
+                     do_checkpoint = do_checkpoint && !has_mtmd;
+ 
++                    static const bool fast_ckpt_trigger = []() {
++                        const char * e = getenv("LLAMA_SERVER_FAST_CHECKPOINT");
++                        return e == nullptr || e[0] != '0';
++                    }();
++
+                     // no need to create checkpoints that are too close together, unless it's the last user message
+-                    do_checkpoint = do_checkpoint && (
+-                            slot.prompt.checkpoints.empty() ||
+-                            is_last_user_message || near_prompt_end ||
+-                            n_tokens_start > slot.prompt.checkpoints.back()->n_tokens + params_base.checkpoint_min_step);
++                    if (fast_ckpt_trigger) {
++                        const bool is_done_prompt = (slot.prompt.n_tokens() == slot.task->n_tokens());
++                        do_checkpoint = do_checkpoint && (
++                                is_done_prompt ||
++                                (!slot.prompt.checkpoints.empty() &&
++                                 n_tokens_start > slot.prompt.checkpoints.back()->n_tokens + params_base.checkpoint_min_step));
++                    } else {
++                        do_checkpoint = do_checkpoint && (
++                                slot.prompt.checkpoints.empty() ||
++                                is_last_user_message || near_prompt_end ||
++                                n_tokens_start > slot.prompt.checkpoints.back()->n_tokens + params_base.checkpoint_min_step);
++                    }
+                     SLT_DBG(slot, "main/do_checkpoint = %s, pos_min = %d, pos_max = %d\n", do_checkpoint ? "yes" : "no", pos_min, pos_max);
+ 
+                     // note: we create the checkpoint before calling llama_decode(), so the current batch is not
