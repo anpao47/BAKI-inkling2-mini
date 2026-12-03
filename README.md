@@ -1,5 +1,7 @@
 # BAKI Inkling 2 Mini on RX 9070
 
+> **Current Status (2026-12-03):** **V4 (`v4_r2_fastckpt_gfx1201`, commit `4cb56b200`, `96K / b1024 / ub1024 / D4`, default-on non-splitting prompt-end checkpoints + R2 MMQ fixes)** is now the promoted daily reference (-19.3% Hermes wall time / -19.0% energy at 96K, -31.4% at 64K, ~1.5 GiB free VRAM at 95K). See [docs/V4-PROMOTION-2026-12-03.md](docs/V4-PROMOTION-2026-12-03.md) and [v4_release/V4_SOURCE_AND_BUILD_PROVENANCE.md](v4_release/V4_SOURCE_AND_BUILD_PROVENANCE.md). Frozen V3 (`6117d0628`) and V2 (`ec3dac264`) remain intact as instant rollbacks.
+
 This repo preserves the frozen V3 source handoff from Gemini Neon and tracks subsequent Astra/Codex qualification and optimization. The goal is reliable completed Hermes coding and administrative work on a 16 GiB RX 9070 before optimizing raw throughput.
 
 | Item | Current disposition |
