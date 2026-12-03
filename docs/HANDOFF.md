@@ -1,4 +1,9 @@
 # BAKI Inkling 2 Mini: paused-project handoff
+
+> **2026-12-03 Update:** **2026-12-03 optimization resumed and promoted V4 (`4cb56b200`, `96K/b1024/ub1024/D4`, 24.76 s / 4,669 J vs V3 30.69 s / 5,767 J)** as the daily reference.
+> Full qualification results, post-V4 plan, and build provenance: [V4-PROMOTION-2026-12-03.md](V4-PROMOTION-2026-12-03.md) and [../v4_release/V4_SOURCE_AND_BUILD_PROVENANCE.md](../v4_release/V4_SOURCE_AND_BUILD_PROVENANCE.md).
+> Frozen V3 (`6117d0628`), V2 (`ec3dac264`), and the archived Campaign 9 STOP record remain intact below.
+
 **2026-12-02 | Do not start or replay tests.** The operator paused optimization. Frozen V3/ISTA remains the known-good reference. Campaign 9 STOP stays intact; Campaign 10 physical smoke and scored runs did not start. Preserve evidence and do not restart automation, queued jobs or old wrappers on the strength of this handoff.
 
 ## Goal and baseline
