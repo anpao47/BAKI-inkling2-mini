@@ -1,0 +1,15 @@
+{
+  "release": "v4_r2_fastckpt_gfx1201",
+  "commit": "4cb56b2006739b2844fc28da1d2edd73d28c2352",
+  "tree": "b1188d0b23c993580146eddfbefa19c50a9ebca7",
+  "base_v3_commit": "6117d06284e10c0c86d2379a2e600b22645bea1d",
+  "base_r2_commit": "00b76822793a131c5dad2a998fa80e5ed90f23ea",
+  "arch": "gfx1201",
+  "toolchain": "therock-dist-linux-gfx120X-all-10.3.0a20261126",
+  "cmake": "4.5.1",
+  "fallback_env": {
+    "LLAMA_SERVER_FAST_CHECKPOINT": "0 (restores upstream mid-prompt checkpoint splitting)",
+    "GGML_CUDA_FA_INDEXED_BIAS_FALLBACK": "1 (restores V2 scalar FlashAttention)",
+    "GGML_CUDA_MMVQ_MMID_MAX_BATCH_IQ2": "4 (restores V2 MMQ threshold)"
+  }
+}
