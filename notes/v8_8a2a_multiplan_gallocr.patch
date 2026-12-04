@@ -1,0 +1,518 @@
+From a48c13e035aa24545c349f4e93c82a2a6e7ee825 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Fri, 4 Dec 2026 07:08:53 -0500
+Subject: [PATCH] v8(8a2): cache multiple gallocr reservation plans to prevent
+ tg=1 eviction of worst-case pp plan
+
+---
+ ggml/include/ggml-alloc.h |   5 +
+ ggml/src/ggml-alloc.c     | 316 +++++++++++++++++++++++++++-----------
+ ggml/src/ggml-backend.cpp |  31 ++--
+ 3 files changed, 250 insertions(+), 102 deletions(-)
+
+diff --git a/ggml/include/ggml-alloc.h b/ggml/include/ggml-alloc.h
+index 81cce2e2a..a90e7520f 100644
+--- a/ggml/include/ggml-alloc.h
++++ b/ggml/include/ggml-alloc.h
+@@ -70,6 +70,11 @@ GGML_API bool ggml_gallocr_reserve_n(
+ // automatic reallocation if the topology changes when using a single buffer
+ // returns false if using multiple buffers and a re-allocation is needed (call ggml_gallocr_reserve_n first to set the node buffers)
+ GGML_API bool ggml_gallocr_alloc_graph(ggml_gallocr_t galloc, struct ggml_cgraph * graph);
++GGML_API bool ggml_gallocr_alloc_graph_n(
++    ggml_gallocr_t galloc,
++    struct ggml_cgraph * graph,
++    const int * node_buffer_ids,
++    const int * leaf_buffer_ids);
+ 
+ GGML_API size_t ggml_gallocr_get_buffer_size(ggml_gallocr_t galloc, int buffer_id);
+ 
+diff --git a/ggml/src/ggml-alloc.c b/ggml/src/ggml-alloc.c
+index 90082d861..b0ea45057 100644
+--- a/ggml/src/ggml-alloc.c
++++ b/ggml/src/ggml-alloc.c
+@@ -477,6 +477,27 @@ struct node_alloc {
+     struct tensor_alloc src[GGML_MAX_SRC];
+ };
+ 
++#define GGML_GALLOC_MAX_PLANS 4
++
++struct ggml_gallocr_plan {
++    struct node_alloc * node_allocs; // [node_allocs_cap]
++    int n_nodes;
++    int node_allocs_cap;
++
++    struct leaf_alloc * leaf_allocs; // [leaf_allocs_cap]
++    int n_leafs;
++    int leaf_allocs_cap;
++
++    int * node_buffer_ids; // [node_buffer_ids_cap]
++    int node_buffer_ids_cap;
++
++    int * leaf_buffer_ids; // [leaf_buffer_ids_cap]
++    int leaf_buffer_ids_cap;
++
++    uint64_t lru_tick;
++    bool valid;
++};
++
+ struct ggml_gallocr {
+     ggml_backend_buffer_type_t * bufts; // [n_buffers]
+     struct vbuffer ** buffers; // [n_buffers]
+@@ -486,11 +507,8 @@ struct ggml_gallocr {
+     struct ggml_hash_set hash_set;
+     struct hash_node * hash_values; // [hash_set.size]
+ 
+-    struct node_alloc * node_allocs; // [n_nodes]
+-    int n_nodes;
+-
+-    struct leaf_alloc * leaf_allocs; // [n_leafs]
+-    int n_leafs;
++    struct ggml_gallocr_plan plans[GGML_GALLOC_MAX_PLANS];
++    uint64_t plan_lru_tick;
+ };
+ 
+ ggml_gallocr_t ggml_gallocr_new_n(ggml_backend_buffer_type_t * bufts, int n_bufs) {
+@@ -572,8 +590,12 @@ void ggml_gallocr_free(ggml_gallocr_t galloc) {
+     free(galloc->bufts);
+     free(galloc->buffers);
+     free(galloc->buf_tallocs);
+-    free(galloc->node_allocs);
+-    free(galloc->leaf_allocs);
++    for (int p = 0; p < GGML_GALLOC_MAX_PLANS; p++) {
++        free(galloc->plans[p].node_allocs);
++        free(galloc->plans[p].leaf_allocs);
++        free(galloc->plans[p].node_buffer_ids);
++        free(galloc->plans[p].leaf_buffer_ids);
++    }
+     free(galloc);
+ }
+ 
+@@ -845,61 +867,8 @@ static bool ggml_gallocr_reserve_n_impl(
+     // allocate in hash table
+     ggml_gallocr_alloc_graph_impl(galloc, graph, node_buffer_ids, leaf_buffer_ids);
+ 
+-    // set the node_allocs from the hash table
+-    if (galloc->n_nodes < graph->n_nodes) {
+-        free(galloc->node_allocs);
+-        galloc->node_allocs = calloc(graph->n_nodes, sizeof(struct node_alloc));
+-        GGML_ASSERT(galloc->node_allocs != NULL);
+-    }
+-    galloc->n_nodes = graph->n_nodes;
+-    for (int i = 0; i < graph->n_nodes; i++) {
+-        struct ggml_tensor * node = graph->nodes[i];
+-        struct node_alloc * node_alloc = &galloc->node_allocs[i];
+-        if (node->view_src || node->data) {
+-            node_alloc->dst.buffer_id = -1;
+-            node_alloc->dst.addr = GGML_BUFFER_ADDRESS_INVALID;
+-            node_alloc->dst.size_max = 0;
+-        } else {
+-            struct hash_node * hn = ggml_gallocr_hash_get(galloc, node);
+-            node_alloc->dst.buffer_id = hn->buffer_id;
+-            node_alloc->dst.addr = hn->addr;
+-            node_alloc->dst.size_max  = ggml_backend_buft_get_alloc_size(galloc->bufts[hn->buffer_id], node);
+-        }
+-        for (int j = 0; j < GGML_MAX_SRC; j++) {
+-            struct ggml_tensor * src = node->src[j];
+-            if (!src || src->view_src || src->data) {
+-                node_alloc->src[j].buffer_id = -1;
+-                node_alloc->src[j].addr = GGML_BUFFER_ADDRESS_INVALID;
+-                node_alloc->src[j].size_max = 0;
+-            } else {
+-                struct hash_node * hn = ggml_gallocr_hash_get(galloc, src);
+-                node_alloc->src[j].buffer_id = hn->buffer_id;
+-                node_alloc->src[j].addr = hn->addr;
+-                node_alloc->src[j].size_max = ggml_backend_buft_get_alloc_size(galloc->bufts[hn->buffer_id], src);
+-            }
+-        }
+-    }
+-    if (galloc->n_leafs < graph->n_leafs) {
+-        free(galloc->leaf_allocs);
+-        galloc->leaf_allocs = calloc(graph->n_leafs, sizeof(galloc->leaf_allocs[0]));
+-        GGML_ASSERT(galloc->leaf_allocs != NULL);
+-    }
+-    galloc->n_leafs = graph->n_leafs;
+-    for (int i = 0; i < graph->n_leafs; i++) {
+-        struct ggml_tensor * leaf = graph->leafs[i];
+-        struct hash_node * hn = ggml_gallocr_hash_get(galloc, leaf);
+-        if (leaf->view_src || leaf->data) {
+-            galloc->leaf_allocs[i].leaf.buffer_id = -1;
+-            galloc->leaf_allocs[i].leaf.addr = GGML_BUFFER_ADDRESS_INVALID;
+-            galloc->leaf_allocs[i].leaf.size_max = 0;
+-        } else {
+-            galloc->leaf_allocs[i].leaf.buffer_id = hn->buffer_id;
+-            galloc->leaf_allocs[i].leaf.addr = hn->addr;
+-            galloc->leaf_allocs[i].leaf.size_max = ggml_backend_buft_get_alloc_size(galloc->bufts[hn->buffer_id], leaf);
+-        }
+-    }
+-
+-    // reallocate buffers if needed
++    // reallocate buffers if needed (do this first so cached plans remain consistent with live buffers)
++    bool any_buffer_realloc = false;
+     for (int i = 0; i < galloc->n_buffers; i++) {
+         // if the buffer type is used multiple times, we reuse the same buffer
+         for (int j = 0; j < i; j++) {
+@@ -921,6 +890,7 @@ static bool ggml_gallocr_reserve_n_impl(
+             }
+         }
+         if (realloc) {
++            any_buffer_realloc = true;
+ #ifndef NDEBUG
+             {
+                 size_t cur_size = galloc->buffers[i] ? ggml_vbuffer_size(galloc->buffers[i]) : 0;
+@@ -936,6 +906,9 @@ static bool ggml_gallocr_reserve_n_impl(
+             } else {
+                 galloc->buffers[i] = ggml_vbuffer_alloc(galloc->bufts[i], galloc->buf_tallocs[i], GGML_BACKEND_BUFFER_USAGE_COMPUTE);
+                 if (galloc->buffers[i] == NULL) {
++                    for (int p = 0; p < GGML_GALLOC_MAX_PLANS; p++) {
++                        galloc->plans[p].valid = false;
++                    }
+                     GGML_LOG_ERROR("%s: failed to allocate %s buffer of size %zu\n", __func__, ggml_backend_buft_name(galloc->bufts[i]), new_size);
+                     return false;
+                 }
+@@ -943,6 +916,118 @@ static bool ggml_gallocr_reserve_n_impl(
+         }
+     }
+ 
++    if (any_buffer_realloc) {
++        for (int p = 0; p < GGML_GALLOC_MAX_PLANS; p++) {
++            galloc->plans[p].valid = false;
++        }
++    }
++
++    if (no_alloc) {
++        return true;
++    }
++
++    // choose plan slot: reuse matching (n_nodes, n_leafs), else first invalid, else LRU
++    int slot = -1;
++    for (int p = 0; p < GGML_GALLOC_MAX_PLANS; p++) {
++        if (galloc->plans[p].valid &&
++            galloc->plans[p].n_nodes == graph->n_nodes &&
++            galloc->plans[p].n_leafs == graph->n_leafs) {
++            slot = p;
++            break;
++        }
++    }
++    if (slot < 0) {
++        for (int p = 0; p < GGML_GALLOC_MAX_PLANS; p++) {
++            if (!galloc->plans[p].valid) {
++                slot = p;
++                break;
++            }
++        }
++    }
++    if (slot < 0) {
++        slot = 0;
++        for (int p = 1; p < GGML_GALLOC_MAX_PLANS; p++) {
++            if (galloc->plans[p].lru_tick < galloc->plans[slot].lru_tick) {
++                slot = p;
++            }
++        }
++    }
++
++    struct ggml_gallocr_plan * plan = &galloc->plans[slot];
++
++    // set the node_allocs from the hash table
++    if (plan->node_allocs_cap < graph->n_nodes) {
++        free(plan->node_allocs);
++        plan->node_allocs = calloc(graph->n_nodes, sizeof(struct node_alloc));
++        GGML_ASSERT(plan->node_allocs != NULL);
++        plan->node_allocs_cap = graph->n_nodes;
++    }
++    if (plan->node_buffer_ids_cap < graph->n_nodes) {
++        free(plan->node_buffer_ids);
++        plan->node_buffer_ids = calloc(graph->n_nodes, sizeof(int));
++        GGML_ASSERT(plan->node_buffer_ids != NULL);
++        plan->node_buffer_ids_cap = graph->n_nodes;
++    }
++    plan->n_nodes = graph->n_nodes;
++    for (int i = 0; i < graph->n_nodes; i++) {
++        struct ggml_tensor * node = graph->nodes[i];
++        struct node_alloc * node_alloc = &plan->node_allocs[i];
++        plan->node_buffer_ids[i] = get_node_buffer_id(node_buffer_ids, i);
++        if (node->view_src || node->data) {
++            node_alloc->dst.buffer_id = -1;
++            node_alloc->dst.addr = GGML_BUFFER_ADDRESS_INVALID;
++            node_alloc->dst.size_max = 0;
++        } else {
++            struct hash_node * hn = ggml_gallocr_hash_get(galloc, node);
++            node_alloc->dst.buffer_id = hn->buffer_id;
++            node_alloc->dst.addr = hn->addr;
++            node_alloc->dst.size_max  = ggml_backend_buft_get_alloc_size(galloc->bufts[hn->buffer_id], node);
++        }
++        for (int j = 0; j < GGML_MAX_SRC; j++) {
++            struct ggml_tensor * src = node->src[j];
++            if (!src || src->view_src || src->data) {
++                node_alloc->src[j].buffer_id = -1;
++                node_alloc->src[j].addr = GGML_BUFFER_ADDRESS_INVALID;
++                node_alloc->src[j].size_max = 0;
++            } else {
++                struct hash_node * hn = ggml_gallocr_hash_get(galloc, src);
++                node_alloc->src[j].buffer_id = hn->buffer_id;
++                node_alloc->src[j].addr = hn->addr;
++                node_alloc->src[j].size_max = ggml_backend_buft_get_alloc_size(galloc->bufts[hn->buffer_id], src);
++            }
++        }
++    }
++    if (plan->leaf_allocs_cap < graph->n_leafs) {
++        free(plan->leaf_allocs);
++        plan->leaf_allocs = calloc(graph->n_leafs, sizeof(plan->leaf_allocs[0]));
++        GGML_ASSERT(plan->leaf_allocs != NULL);
++        plan->leaf_allocs_cap = graph->n_leafs;
++    }
++    if (plan->leaf_buffer_ids_cap < graph->n_leafs) {
++        free(plan->leaf_buffer_ids);
++        plan->leaf_buffer_ids = calloc(graph->n_leafs, sizeof(int));
++        GGML_ASSERT(plan->leaf_buffer_ids != NULL);
++        plan->leaf_buffer_ids_cap = graph->n_leafs;
++    }
++    plan->n_leafs = graph->n_leafs;
++    for (int i = 0; i < graph->n_leafs; i++) {
++        struct ggml_tensor * leaf = graph->leafs[i];
++        struct hash_node * hn = ggml_gallocr_hash_get(galloc, leaf);
++        plan->leaf_buffer_ids[i] = get_node_buffer_id(leaf_buffer_ids, i);
++        if (leaf->view_src || leaf->data) {
++            plan->leaf_allocs[i].leaf.buffer_id = -1;
++            plan->leaf_allocs[i].leaf.addr = GGML_BUFFER_ADDRESS_INVALID;
++            plan->leaf_allocs[i].leaf.size_max = 0;
++        } else {
++            plan->leaf_allocs[i].leaf.buffer_id = hn->buffer_id;
++            plan->leaf_allocs[i].leaf.addr = hn->addr;
++            plan->leaf_allocs[i].leaf.size_max = ggml_backend_buft_get_alloc_size(galloc->bufts[hn->buffer_id], leaf);
++        }
++    }
++
++    plan->valid = true;
++    plan->lru_tick = ++galloc->plan_lru_tick;
++
+     return true;
+ }
+ 
+@@ -993,41 +1078,72 @@ static void ggml_gallocr_init_tensor(ggml_gallocr_t galloc, struct ggml_tensor *
+ }
+ 
+ static bool ggml_gallocr_node_needs_realloc(ggml_gallocr_t galloc, struct ggml_tensor * node, struct tensor_alloc * talloc) {
+-    size_t node_size = 0;
+     if (!node->data && !node->view_src) {
+         // If we previously had data but don't now then reallocate
+-        if (talloc->buffer_id < 0) {
++        if (talloc->buffer_id < 0 || talloc->addr.offset == SIZE_MAX) {
+             return false;
+         }
+-        node_size = ggml_backend_buft_get_alloc_size(galloc->bufts[talloc->buffer_id], node);
++        const size_t node_size = ggml_backend_buft_get_alloc_size(galloc->bufts[talloc->buffer_id], node);
++        return talloc->size_max >= node_size;
++    }
++    if (node->view_src != NULL && node->buffer == NULL) {
++        return talloc->addr.offset == SIZE_MAX;
+     }
+-    return talloc->size_max >= node_size;
++    return true;
+ }
+ 
+-static bool ggml_gallocr_needs_realloc(ggml_gallocr_t galloc, struct ggml_cgraph * graph) {
+-    if (galloc->n_nodes != graph->n_nodes) {
+-#ifndef NDEBUG
+-        GGML_LOG_DEBUG("%s: graph has different number of nodes\n", __func__);
+-#endif
++static bool ggml_gallocr_buffer_id_matches(const ggml_gallocr_t galloc, int a, int b) {
++    if (a == b) {
+         return true;
+     }
++    if (a < 0 || b < 0 || a >= galloc->n_buffers || b >= galloc->n_buffers) {
++        return false;
++    }
++    return galloc->bufts[a] == galloc->bufts[b];
++}
+ 
+-    if (galloc->n_leafs != graph->n_leafs) {
+-#ifndef NDEBUG
+-        GGML_LOG_DEBUG("%s: graph has different number of leafs\n", __func__);
+-#endif
+-        return true;
++static bool ggml_gallocr_plan_matches(
++        ggml_gallocr_t galloc,
++        struct ggml_gallocr_plan * plan,
++        struct ggml_cgraph * graph,
++        const int * node_buffer_ids,
++        const int * leaf_buffer_ids) {
++    if (!plan->valid || plan->n_nodes != graph->n_nodes || plan->n_leafs != graph->n_leafs) {
++        return false;
++    }
++
++    if (node_buffer_ids != NULL) {
++        for (int i = 0; i < graph->n_nodes; i++) {
++            if (!ggml_gallocr_buffer_id_matches(galloc, node_buffer_ids[i], plan->node_buffer_ids[i])) {
++                return false;
++            }
++        }
++    }
++
++    if (leaf_buffer_ids != NULL) {
++        for (int i = 0; i < graph->n_leafs; i++) {
++            if (!ggml_gallocr_buffer_id_matches(galloc, leaf_buffer_ids[i], plan->leaf_buffer_ids[i])) {
++                return false;
++            }
++        }
++    }
++
++    for (int i = 0; i < graph->n_leafs; i++) {
++        struct ggml_tensor * leaf = graph->leafs[i];
++        if (!ggml_gallocr_node_needs_realloc(galloc, leaf, &plan->leaf_allocs[i].leaf)) {
++            return false;
++        }
+     }
+ 
+     for (int i = 0; i < graph->n_nodes; i++) {
+         struct ggml_tensor * node = graph->nodes[i];
+-        struct node_alloc * node_alloc = &galloc->node_allocs[i];
++        struct node_alloc * node_alloc = &plan->node_allocs[i];
+ 
+         if (!ggml_gallocr_node_needs_realloc(galloc, node, &node_alloc->dst)) {
+ #ifndef NDEBUG
+             GGML_LOG_DEBUG("%s: node %s is not valid\n", __func__, node->name);
+ #endif
+-            return true;
++            return false;
+         }
+ 
+         for (int j = 0; j < GGML_MAX_SRC; j++) {
+@@ -1039,21 +1155,43 @@ static bool ggml_gallocr_needs_realloc(ggml_gallocr_t galloc, struct ggml_cgraph
+ #ifndef NDEBUG
+                 GGML_LOG_DEBUG("%s: src %d (%s) of node %s is not valid\n", __func__, j, src->name, node->name);
+ #endif
+-                return true;
++                return false;
+             }
+         }
+     }
+ 
+-    return false;
++    return true;
+ }
+ 
+-bool ggml_gallocr_alloc_graph(ggml_gallocr_t galloc, struct ggml_cgraph * graph) {
+-    if (ggml_gallocr_needs_realloc(galloc, graph)) {
++static struct ggml_gallocr_plan * ggml_gallocr_find_plan(
++        ggml_gallocr_t galloc,
++        struct ggml_cgraph * graph,
++        const int * node_buffer_ids,
++        const int * leaf_buffer_ids) {
++    for (int p = 0; p < GGML_GALLOC_MAX_PLANS; p++) {
++        if (ggml_gallocr_plan_matches(galloc, &galloc->plans[p], graph, node_buffer_ids, leaf_buffer_ids)) {
++            return &galloc->plans[p];
++        }
++    }
++    return NULL;
++}
++
++bool ggml_gallocr_alloc_graph_n(
++        ggml_gallocr_t galloc,
++        struct ggml_cgraph * graph,
++        const int * node_buffer_ids,
++        const int * leaf_buffer_ids) {
++    struct ggml_gallocr_plan * plan = ggml_gallocr_find_plan(galloc, graph, node_buffer_ids, leaf_buffer_ids);
++    if (plan == NULL) {
+         if (galloc->n_buffers == 1) {
+ #ifndef NDEBUG
+             GGML_LOG_DEBUG("%s: reallocating buffers automatically\n", __func__);
+ #endif
+-            if (!ggml_gallocr_reserve(galloc, graph)) {
++            if (!ggml_gallocr_reserve_n(galloc, graph, node_buffer_ids, leaf_buffer_ids)) {
++                return false;
++            }
++            plan = ggml_gallocr_find_plan(galloc, graph, node_buffer_ids, leaf_buffer_ids);
++            if (plan == NULL) {
+                 return false;
+             }
+         } else {
+@@ -1064,6 +1202,8 @@ bool ggml_gallocr_alloc_graph(ggml_gallocr_t galloc, struct ggml_cgraph * graph)
+         }
+     }
+ 
++    plan->lru_tick = ++galloc->plan_lru_tick;
++
+     // reset buffers
+     for (int i = 0; i < galloc->n_buffers; i++) {
+         if (galloc->buffers[i] != NULL) {
+@@ -1071,17 +1211,17 @@ bool ggml_gallocr_alloc_graph(ggml_gallocr_t galloc, struct ggml_cgraph * graph)
+         }
+     }
+ 
+-    // allocate the graph tensors from the previous assignments
++    // allocate the graph tensors from the cached plan
+     // leafs
+     for (int i = 0; i < graph->n_leafs; i++) {
+         struct ggml_tensor * leaf = graph->leafs[i];
+-        struct leaf_alloc * leaf_alloc = &galloc->leaf_allocs[i];
++        struct leaf_alloc * leaf_alloc = &plan->leaf_allocs[i];
+         ggml_gallocr_init_tensor(galloc, leaf, &leaf_alloc->leaf);
+     }
+     // nodes
+     for (int i = 0; i < graph->n_nodes; i++) {
+         struct ggml_tensor * node = graph->nodes[i];
+-        struct node_alloc * node_alloc = &galloc->node_allocs[i];
++        struct node_alloc * node_alloc = &plan->node_allocs[i];
+         for (int j = 0; j < GGML_MAX_SRC; j++) {
+             struct ggml_tensor * src = node->src[j];
+             if (src == NULL) {
+@@ -1095,6 +1235,10 @@ bool ggml_gallocr_alloc_graph(ggml_gallocr_t galloc, struct ggml_cgraph * graph)
+     return true;
+ }
+ 
++bool ggml_gallocr_alloc_graph(ggml_gallocr_t galloc, struct ggml_cgraph * graph) {
++    return ggml_gallocr_alloc_graph_n(galloc, graph, NULL, NULL);
++}
++
+ size_t ggml_gallocr_get_buffer_size(ggml_gallocr_t galloc, int buffer_id) {
+     GGML_ASSERT(buffer_id >= 0 && buffer_id < galloc->n_buffers);
+ 
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+index 9a12391bb..968cf716d 100644
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -2089,26 +2089,25 @@ void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgra
+ }
+ 
+ static bool ggml_backend_sched_alloc_splits(ggml_backend_sched_t sched) {
+-    bool backend_ids_changed = false;
+-    for (int i = 0; i < sched->graph.n_nodes; i++) {
+-        if (sched->node_backend_ids[i] != sched->prev_node_backend_ids[i] &&
+-            sched->bufts[sched->node_backend_ids[i]] != sched->bufts[sched->prev_node_backend_ids[i]]) {
+-            backend_ids_changed = true;
+-            break;
+-        }
+-    }
+-    if (!backend_ids_changed) {
+-        for (int i = 0; i < sched->graph.n_leafs; i++) {
+-            if (sched->leaf_backend_ids[i] != sched->prev_leaf_backend_ids[i] &&
+-                sched->bufts[sched->leaf_backend_ids[i]] != sched->bufts[sched->prev_leaf_backend_ids[i]]) {
++    // allocate graph against cached reservation plans (validating backend buffer types per plan)
++    if (!ggml_gallocr_alloc_graph_n(sched->galloc, &sched->graph, sched->node_backend_ids, sched->leaf_backend_ids)) {
++        bool backend_ids_changed = false;
++        for (int i = 0; i < sched->graph.n_nodes; i++) {
++            if (sched->node_backend_ids[i] != sched->prev_node_backend_ids[i] &&
++                sched->bufts[sched->node_backend_ids[i]] != sched->bufts[sched->prev_node_backend_ids[i]]) {
+                 backend_ids_changed = true;
+                 break;
+             }
+         }
+-    }
+-
+-    // allocate graph
+-    if (backend_ids_changed || !ggml_gallocr_alloc_graph(sched->galloc, &sched->graph)) {
++        if (!backend_ids_changed) {
++            for (int i = 0; i < sched->graph.n_leafs; i++) {
++                if (sched->leaf_backend_ids[i] != sched->prev_leaf_backend_ids[i] &&
++                    sched->bufts[sched->leaf_backend_ids[i]] != sched->bufts[sched->prev_leaf_backend_ids[i]]) {
++                    backend_ids_changed = true;
++                    break;
++                }
++            }
++        }
+ #ifndef NDEBUG
+         GGML_LOG_DEBUG("%s: failed to allocate graph, reserving (backend_ids_changed = %d)\n", __func__, backend_ids_changed);
+ #endif
+-- 
+2.43.0
+

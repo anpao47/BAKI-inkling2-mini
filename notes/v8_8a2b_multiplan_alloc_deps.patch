@@ -1,0 +1,108 @@
+From 15343488be3dca61bb6b8bdd92da943699d29d8d Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Fri, 4 Dec 2026 07:32:01 -0500
+Subject: [PATCH] v8(8a2): add gallocr alloc_deps for Inkling 2 depth_mix and
+ fattn_sinks to make fusion offset-invariant
+
+---
+ ggml/src/ggml-cuda/fusion.cu | 84 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 84 insertions(+)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 8a2a12ab3..4b5e9a55f 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -2661,6 +2661,90 @@ void ggml_cuda_fusion_add_alloc_deps(ggml_backend_cuda_context * cuda_ctx, ggml_
+             }
+         }
+ 
++        // Keep Inkling 2 depth_mix live inputs (stack, cur) alive until mm2 so ggml_gallocr
++        // cannot alias mm2 onto them across different (n_tokens, n_kv) reservation plans.
++        if (cgraph->nodes[i]->op == GGML_OP_RMS_NORM || cgraph->nodes[i]->op == GGML_OP_CONCAT) {
++            const ggml_tensor * node     = cgraph->nodes[i];
++            const bool          has_norm = node->op == GGML_OP_RMS_NORM;
++            const int           j        = i + (has_norm ? 1 : 0);
++            if (j + 1 < cgraph->n_nodes) {
++                const ggml_tensor * cc = cgraph->nodes[j];
++                if (cc->op == GGML_OP_CONCAT && ggml_get_op_params_i32(cc, 0) == 1 &&
++                    ((has_norm && cc->src[1] == node) || (!has_norm && cc->src[1]->op == GGML_OP_RMS_NORM))) {
++                    const bool has_rep = cgraph->nodes[j + 1]->op == GGML_OP_REPEAT;
++                    ggml_op dm_ops[8];
++                    int     dm_n = 0;
++                    if (has_norm) { dm_ops[dm_n++] = GGML_OP_RMS_NORM; }
++                    dm_ops[dm_n++] = GGML_OP_CONCAT;
++                    if (has_rep)  { dm_ops[dm_n++] = GGML_OP_REPEAT; }
++                    dm_ops[dm_n++] = GGML_OP_MUL_MAT;
++                    dm_ops[dm_n++] = GGML_OP_SOFT_MAX;
++                    dm_ops[dm_n++] = GGML_OP_TRANSPOSE;
++                    dm_ops[dm_n++] = GGML_OP_CONT;
++                    dm_ops[dm_n++] = GGML_OP_MUL_MAT;
++                    if (i + dm_n <= cgraph->n_nodes) {
++                        bool ops_ok = true;
++                        for (int k = 0; k < dm_n; ++k) {
++                            if (cgraph->nodes[i + k]->op != dm_ops[k]) {
++                                ops_ok = false;
++                                break;
++                            }
++                        }
++                        if (ops_ok) {
++                            const ggml_tensor * rep   = has_rep ? cgraph->nodes[j + 1] : nullptr;
++                            const ggml_tensor * mm1   = cgraph->nodes[i + dm_n - 5];
++                            const ggml_tensor * sm    = cgraph->nodes[i + dm_n - 4];
++                            const ggml_tensor * tr    = cgraph->nodes[i + dm_n - 3];
++                            const ggml_tensor * ct    = cgraph->nodes[i + dm_n - 2];
++                            ggml_tensor *       mm2   = cgraph->nodes[i + dm_n - 1];
++                            const ggml_tensor * stack = cc->src[0];
++                            const ggml_tensor * cur   = has_norm ? node->src[0] : cc->src[1];
++                            const ggml_tensor * query = has_rep ? rep->src[0] : mm1->src[1];
++                            const int           out   = i + dm_n - 1;
++                            if (mm1->src[0] == cc && mm1->src[1] == (has_rep ? rep : query) &&
++                                sm->src[0] == mm1 && !sm->src[1] && !sm->src[2] &&
++                                ggml_get_op_params_f32(sm, 1) == 0.0f &&
++                                tr->src[0] == cc && ct->src[0] == tr && mm2->src[0] == sm && mm2->src[1] == ct &&
++                                stack->type == GGML_TYPE_F32 && cur->type == GGML_TYPE_F32 &&
++                                query->type == GGML_TYPE_F32 && mm2->type == GGML_TYPE_F32 &&
++                                stack->ne[1] >= 1 && stack->ne[1] <= GGML_CUDA_DEPTH_MIX_MAX_ROWS &&
++                                ggml_can_fuse_subgraph(cgraph, i, dm_n, dm_ops, &out, 1)) {
++                                params->add_alloc_dep(params->user_data, const_cast<ggml_tensor *>(stack), mm2);
++                                params->add_alloc_dep(params->user_data, const_cast<ggml_tensor *>(cur),   mm2);
++                                i += dm_n - 1;
++                                continue;
++                            }
++                        }
++                    }
++                }
++            }
++        }
++
++        // Keep Inkling 2 indexed-bias FlashAttention table_raw & sinks_3d alive until fa
++        // so 7C-2 sink-fold fusion succeeds across all layers regardless of reservation plan.
++        if (!ggml_cuda_inkling2_fuse_disabled() && i + 1 < cgraph->n_nodes &&
++            cgraph->nodes[i]->op == GGML_OP_SUB && cgraph->nodes[i + 1]->op == GGML_OP_FLASH_ATTN_EXT) {
++            const ggml_tensor * sub = cgraph->nodes[i];
++            ggml_tensor *       fa  = cgraph->nodes[i + 1];
++            if (ggml_flash_attn_ext_has_indexed_bias(fa) && fa->src[6] == sub && fa->src[4] != nullptr) {
++                const ggml_tensor * table_raw = sub->src[0];
++                const ggml_tensor * sinks_3d  = sub->src[1];
++                static constexpr ggml_op fa_ops[2] = { GGML_OP_SUB, GGML_OP_FLASH_ATTN_EXT };
++                const int out = i + 1;
++                if (table_raw && sinks_3d &&
++                    table_raw->type == GGML_TYPE_F32 && sinks_3d->type == GGML_TYPE_F32 &&
++                    ggml_is_contiguous(table_raw) && ggml_is_contiguous(sinks_3d) &&
++                    ggml_are_same_shape(table_raw, sub) &&
++                    sinks_3d->ne[0] == 1 && sinks_3d->ne[1] == sub->ne[1] && sinks_3d->ne[2] == sub->ne[2] && sinks_3d->ne[3] == 1 &&
++                    ggml_can_fuse_subgraph(cgraph, i, 2, fa_ops, &out, 1)) {
++                    params->add_alloc_dep(params->user_data, const_cast<ggml_tensor *>(table_raw), fa);
++                    params->add_alloc_dep(params->user_data, const_cast<ggml_tensor *>(sinks_3d),  fa);
++                    i += 1;
++                    continue;
++                }
++            }
++        }
++
+         ggml_cuda_moe_weighted_reduction_match match;
+         if (ggml_cuda_match_moe_weighted_reduction(cgraph, i, match)) {
+             params->add_alloc_dep(params->user_data, const_cast<ggml_tensor *>(match.experts), match.dst);
+-- 
+2.43.0
+
