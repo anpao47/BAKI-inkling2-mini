@@ -1,0 +1,93 @@
+From c8989a86c01e94eca33fadbf235abea2c5f95c82 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Thu, 3 Dec 2026 20:47:06 -0500
+Subject: [PATCH 2/2] RDNA4(V6): IQ2_XS J=16 unroll2 0-spill, clamp MMVQ IQ2
+ override, RDNA4 MMVQ rpb=2 & MoE rpb=4
+
+---
+ ggml/src/ggml-cuda/mmq-vec-dot.cuh |  2 +-
+ ggml/src/ggml-cuda/mmvq.cu         | 37 ++++++++++++++++++++++--------
+ 2 files changed, 29 insertions(+), 10 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/mmq-vec-dot.cuh b/ggml/src/ggml-cuda/mmq-vec-dot.cuh
+index ef4edae41..14e11e40f 100644
+--- a/ggml/src/ggml-cuda/mmq-vec-dot.cuh
++++ b/ggml/src/ggml-cuda/mmq-vec-dot.cuh
+@@ -543,7 +543,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1> static __de
+     const int i0 = (threadIdx.y / ntx) * rows_per_warp;
+ 
+ #if defined(AMD_WMMA_AVAILABLE)
+-    constexpr bool rdna4_unroll2_iq2s = (type == GGML_TYPE_IQ2_S && J == 16);
++    constexpr bool rdna4_unroll2_iq2s = ((type == GGML_TYPE_IQ2_S || type == GGML_TYPE_IQ2_XS) && J == 16);
+ #else
+     constexpr bool rdna4_unroll2_iq2s = false;
+ #endif
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index 5692c71ae..cc31f9b11 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -313,18 +313,22 @@ int get_mmvq_mmid_max_batch(ggml_type type, int cc) {
+             // GGML_CUDA_MMVQ_MMID_MAX_BATCH_IQ2=0..8 (4 restores upstream V2 MMQ fallback for M>=5;
+             // 0 forces MMQ for all M>=1). Unset uses the RDNA 4 selective default (8 for IQ2_S/IQ2_XS).
+             if (type == GGML_TYPE_IQ2_S || type == GGML_TYPE_IQ2_XS) {
+-                static const int env_iq_max = []() {
+-                    const char * env = getenv("GGML_CUDA_MMVQ_MMID_MAX_BATCH_IQ2");
++                const auto parse_env_int = [](const char * name) -> int {
++                    const char * env = getenv(name);
+                     if (env == nullptr || env[0] == 0) {
+                         return -1;
+                     }
+                     int val = atoi(env);
+-                    if (val < 0) val = 0;
+-                    if (val > MMVQ_MAX_BATCH_SIZE) val = MMVQ_MAX_BATCH_SIZE;
+-                    return val;
+-                }();
+-                if (env_iq_max >= 0) {
+-                    return env_iq_max;
++                    return val < 0 ? 0 : val;
++                };
++                static const int env_iq_all = parse_env_int("GGML_CUDA_MMVQ_MMID_MAX_BATCH_IQ2");
++                static const int env_iq2_s  = parse_env_int("GGML_CUDA_MMVQ_MMID_MAX_BATCH_IQ2_S");
++                static const int env_iq2_xs = parse_env_int("GGML_CUDA_MMVQ_MMID_MAX_BATCH_IQ2_XS");
++                const int per_type = (type == GGML_TYPE_IQ2_S) ? env_iq2_s : env_iq2_xs;
++                const int override_val = (per_type >= 0) ? per_type : env_iq_all;
++                if (override_val >= 0) {
++                    const int max_compiled = get_mmvq_mmid_max_batch_rdna4(type);
++                    return override_val > max_compiled ? max_compiled : override_val;
+                 }
+             }
+             return get_mmvq_mmid_max_batch_rdna4(type);
+@@ -684,6 +688,12 @@ static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int
+                 return 1;
+         }
+     }
++    if (table_id == MMVQ_PARAMETERS_RDNA4) {
++        if (ncols_dst >= 2 && ncols_dst <= 8) {
++            return 2;
++        }
++        return 1;
++    }
+     if (table_id == MMVQ_PARAMETERS_ORIN) {
+         switch (ncols_dst) {
+             case 1:
+@@ -1220,7 +1230,16 @@ static void mul_mat_vec_q_moe_launch(
+         }
+     };
+ 
+-    if (nrows_x % 2 == 0) {
++    const int cc = ggml_cuda_info().devices[ggml_cuda_get_device()].cc;
++    static const int env_moe_rpb = []() {
++        const char * e = getenv("GGML_CUDA_MMVQ_MOE_RPB");
++        return (e && e[0]) ? atoi(e) : -1;
++    }();
++    const bool use_rpb4 = !has_fusion && (nrows_x % 4 == 0) &&
++        (env_moe_rpb == 4 || (env_moe_rpb < 0 && GGML_CUDA_CC_IS_RDNA4(cc)));
++    if (use_rpb4) {
++        dispatch_rpb(std::integral_constant<int, 4>{});
++    } else if (nrows_x % 2 == 0) {
+         dispatch_rpb(std::integral_constant<int, 2>{});
+     } else {
+         dispatch_rpb(std::integral_constant<int, 1>{});
+-- 
+2.43.0
+
