@@ -1,0 +1,32 @@
+From 84e6c4889089ee98e57ca1a6e06cd9083fc6a0bc Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Fri, 4 Dec 2026 11:44:10 -0500
+Subject: [PATCH 3/4] v9(9c1): use rows_per_block=8 for RDNA 4 IQ4_NL MoE MMVQ
+ (bit-exact, 0 B spill)
+
+---
+ ggml/src/ggml-cuda/mmvq.cu | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index cc31f9b11..99da04b59 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -1235,6 +1235,14 @@ static void mul_mat_vec_q_moe_launch(
+         const char * e = getenv("GGML_CUDA_MMVQ_MOE_RPB");
+         return (e && e[0]) ? atoi(e) : -1;
+     }();
++    if constexpr (type == GGML_TYPE_IQ4_NL) {
++        const bool use_rpb8 = !has_fusion && (nrows_x % 8 == 0) &&
++            (env_moe_rpb == 8 || (env_moe_rpb < 0 && GGML_CUDA_CC_IS_RDNA4(cc)));
++        if (use_rpb8) {
++            dispatch_rpb(std::integral_constant<int, 8>{});
++            return;
++        }
++    }
+     const bool use_rpb4 = !has_fusion && (nrows_x % 4 == 0) &&
+         (env_moe_rpb == 4 || (env_moe_rpb < 0 && GGML_CUDA_CC_IS_RDNA4(cc)));
+     if (use_rpb4) {
+-- 
+2.43.0
+
