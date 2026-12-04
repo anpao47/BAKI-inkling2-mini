@@ -1,0 +1,30 @@
+From 4e95659dbaa428b001a3a0298ca144e095180663 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Fri, 4 Dec 2026 00:28:21 -0500
+Subject: [PATCH] v7(7c3): keep uniform Inkling 2 mix() graph topology at
+ n_tokens==1 to prevent sched_graph_realloc storm
+
+---
+ src/models/inkling2.cpp | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/src/models/inkling2.cpp b/src/models/inkling2.cpp
+index 4ccc84694..64d7cdef4 100644
+--- a/src/models/inkling2.cpp
++++ b/src/models/inkling2.cpp
+@@ -195,9 +195,9 @@ ggml_tensor * llama_model_inkling2::graph::mix(const std::vector<ggml_tensor *>
+         states = ggml_concat(ctx0, mix_stack(blocks), states, 1);
+     }
+ 
+-    // one token needs no copy of the queries
+-    ggml_tensor * queries = n_tokens == 1 ? query :
+-        ggml_repeat(ctx0, query, ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, n_embd, query->ne[1], n_tokens));
++    // Keep uniform graph topology across n_tokens == 1 and n_tokens > 1 so a single tg=1 step
++    // does not change node count (-120 nodes) and evict the worst-case sched_reserve buffer.
++    ggml_tensor * queries = ggml_repeat(ctx0, query, ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, n_embd, query->ne[1], n_tokens));
+ 
+     ggml_tensor * scores = ggml_mul_mat(ctx0, states, queries);
+     scores = ggml_soft_max_ext(ctx0, scores, nullptr, 1.0f/sqrtf(n_embd), 0.0f);
+-- 
+2.43.0
+

@@ -1,0 +1,252 @@
+From 76518f9ab77235ed42bd0c7f4e9d373bd6ffcc87 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Thu, 3 Dec 2026 22:13:48 -0500
+Subject: [PATCH] v7(7c1): fuse prefill loop_ctrl tanh+mul+sub and tanh+mul+add
+ (bit-exact, prevent HIP FMA contraction)
+
+---
+ ggml/src/ggml-cuda/fusion.cu    |  80 ++++++++++++++++++++++
+ ggml/src/ggml-cuda/inkling2.cu  | 115 ++++++++++++++++++++++++++++++++
+ ggml/src/ggml-cuda/inkling2.cuh |   8 +++
+ 3 files changed, 203 insertions(+)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 4681b330f..8de13626b 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -1645,6 +1645,84 @@ static int ggml_cuda_try_fuse_loop_ctrl(ggml_backend_cuda_context * cuda_ctx, gg
+     return n - 1;
+ }
+ 
++static bool ggml_cuda_inkling2_fuse_disabled() {
++    static const bool disabled = []() {
++        const char * v = getenv("GGML_CUDA_INKLING2_FUSE_DISABLE");
++        return v != nullptr && v[0] != '\0' && v[0] != '0';
++    }();
++    return disabled;
++}
++
++// prefill loop controller fused elementwise halves:
++// 1) TANH(f_raw) -> MUL(forget, cur) -> SUB(cur, prod)
++// 2) TANH(g_raw) -> MUL(gain, msg)   -> ADD(acc, prod)
++static int ggml_cuda_try_fuse_loop_ctrl_apply_half(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
++    if (ggml_cuda_inkling2_fuse_disabled() || i + 3 > cgraph->n_nodes) {
++        return 0;
++    }
++    ggml_tensor ** nd = cgraph->nodes + i;
++    if (nd[0]->op != GGML_OP_UNARY || ggml_get_unary_op(nd[0]) != GGML_UNARY_OP_TANH || nd[1]->op != GGML_OP_MUL) {
++        return 0;
++    }
++
++    const ggml_tensor * raw = nd[0]->src[0];
++    const ggml_tensor * mul = nd[1];
++    ggml_tensor *       dst = nd[2];
++
++    if (mul->src[0] != nd[0] && mul->src[1] != nd[0]) {
++        return 0;
++    }
++    const ggml_tensor * x = (mul->src[0] == nd[0]) ? mul->src[1] : mul->src[0];
++    const int out = i + 2;
++
++    if (dst->op == GGML_OP_SUB) {
++        static constexpr ggml_op ops[] = { GGML_OP_UNARY, GGML_OP_MUL, GGML_OP_SUB };
++        if (dst->src[0] != x || dst->src[1] != mul) {
++            return 0;
++        }
++        for (const ggml_tensor * t : std::initializer_list<const ggml_tensor *>{ x, raw, dst }) {
++            if (!t || t->type != GGML_TYPE_F32 || !ggml_is_contiguous(t) || !ggml_are_same_shape(x, t)) {
++                return 0;
++            }
++        }
++        if (!ggml_can_fuse_subgraph(cgraph, i, 3, ops, &out, 1)) {
++            return 0;
++        }
++        for (const ggml_tensor * src : std::initializer_list<const ggml_tensor *>{ x, raw }) {
++            if (src->data != dst->data && ggml_cuda_tensors_overlap(src, dst)) {
++                return 0;
++            }
++        }
++        ggml_cuda_op_loop_ctrl_forget(*cuda_ctx, x, raw, dst);
++        return 2;
++    }
++
++    if (dst->op == GGML_OP_ADD) {
++        static constexpr ggml_op ops[] = { GGML_OP_UNARY, GGML_OP_MUL, GGML_OP_ADD };
++        if (dst->src[0] != mul && dst->src[1] != mul) {
++            return 0;
++        }
++        const ggml_tensor * acc = (dst->src[1] == mul) ? dst->src[0] : dst->src[1];
++        for (const ggml_tensor * t : std::initializer_list<const ggml_tensor *>{ acc, x, raw, dst }) {
++            if (!t || t->type != GGML_TYPE_F32 || !ggml_is_contiguous(t) || !ggml_are_same_shape(x, t)) {
++                return 0;
++            }
++        }
++        if (!ggml_can_fuse_subgraph(cgraph, i, 3, ops, &out, 1)) {
++            return 0;
++        }
++        for (const ggml_tensor * src : std::initializer_list<const ggml_tensor *>{ acc, x, raw }) {
++            if (src->data != dst->data && ggml_cuda_tensors_overlap(src, dst)) {
++                return 0;
++            }
++        }
++        ggml_cuda_op_loop_ctrl_gain(*cuda_ctx, acc, x, raw, dst);
++        return 2;
++    }
++
++    return 0;
++}
++
+ // short conv: CONCAT(past, cur^T) -> the state store -> SSM_CONV -> RESHAPE -> [taps] -> ADD(cur) -> SCALE [-> ADD]
+ // each tap: VIEW(x) -> TRANSPOSE -> CONT -> RESHAPE, [RESHAPE(dyn)], VIEW(dyn) -> MUL -> RESHAPE -> ADD
+ static int ggml_cuda_try_fuse_short_conv(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
+@@ -1947,6 +2025,8 @@ static int ggml_cuda_try_fuse_inkling2(ggml_backend_cuda_context * cuda_ctx, ggm
+             return ggml_cuda_try_fuse_l2_clip(cuda_ctx, cgraph, i);
+         case GGML_OP_SCALE:
+             return ggml_cuda_try_fuse_situ(cuda_ctx, cgraph, i);
++        case GGML_OP_UNARY:
++            return ggml_cuda_try_fuse_loop_ctrl_apply_half(cuda_ctx, cgraph, i);
+         default:
+             return 0;
+     }
+diff --git a/ggml/src/ggml-cuda/inkling2.cu b/ggml/src/ggml-cuda/inkling2.cu
+index 882e29417..74d5050e5 100644
+--- a/ggml/src/ggml-cuda/inkling2.cu
++++ b/ggml/src/ggml-cuda/inkling2.cu
+@@ -632,3 +632,118 @@ void ggml_cuda_op_loop_ctrl(ggml_backend_cuda_context & ctx, const ggml_tensor *
+         default: GGML_ABORT("unsupported T in ggml_cuda_op_loop_ctrl");
+     }
+ }
++
++static __device__ __forceinline__ float loop_ctrl_forget_exact(const float c, const float f_raw) {
++    const float t = tanhf(f_raw);
++    float p = __fmul_rn(t, c);
++#if defined(__HIP_DEVICE_COMPILE__)
++    asm volatile("" : "+v"(p));
++#endif
++    return __fsub_rn(c, p);
++}
++
++static __device__ __forceinline__ float loop_ctrl_gain_exact(const float acc, const float m, const float g_raw) {
++    const float t = tanhf(g_raw);
++    float p = __fmul_rn(t, m);
++#if defined(__HIP_DEVICE_COMPILE__)
++    asm volatile("" : "+v"(p));
++#endif
++    return __fadd_rn(acc, p);
++}
++
++static __global__ void loop_ctrl_forget_f32_vec4(
++        const float4 * cur, const float4 * f_raw, float4 * dst, const int64_t n4) {
++    ggml_cuda_pdl_lc();
++    const int64_t stride = (int64_t) gridDim.x * blockDim.x;
++    ggml_cuda_pdl_sync();
++    for (int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; i < n4; i += stride) {
++        const float4 c = cur[i];
++        const float4 f = f_raw[i];
++        float4 o;
++        o.x = loop_ctrl_forget_exact(c.x, f.x);
++        o.y = loop_ctrl_forget_exact(c.y, f.y);
++        o.z = loop_ctrl_forget_exact(c.z, f.z);
++        o.w = loop_ctrl_forget_exact(c.w, f.w);
++        dst[i] = o;
++    }
++}
++
++static __global__ void loop_ctrl_forget_f32(
++        const float * cur, const float * f_raw, float * dst, const int64_t n) {
++    ggml_cuda_pdl_lc();
++    const int64_t stride = (int64_t) gridDim.x * blockDim.x;
++    ggml_cuda_pdl_sync();
++    for (int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; i < n; i += stride) {
++        dst[i] = loop_ctrl_forget_exact(cur[i], f_raw[i]);
++    }
++}
++
++void ggml_cuda_op_loop_ctrl_forget(ggml_backend_cuda_context & ctx,
++        const ggml_tensor * cur, const ggml_tensor * f_raw, ggml_tensor * dst) {
++    const int64_t n = ggml_nelements(dst);
++    GGML_ASSERT(n > 0);
++    constexpr int block_size = 256;
++    const bool use_vec4 = (n % 4 == 0) &&
++        (((uintptr_t) cur->data | (uintptr_t) f_raw->data | (uintptr_t) dst->data) % 16 == 0);
++    if (use_vec4) {
++        const int64_t n4 = n / 4;
++        const unsigned int blocks = (unsigned int) std::min<int64_t>((n4 + block_size - 1) / block_size, 65535);
++        ggml_cuda_kernel_launch(loop_ctrl_forget_f32_vec4,
++                ggml_cuda_kernel_launch_params(dim3(blocks, 1, 1), dim3(block_size, 1, 1), 0, ctx.stream()),
++                (const float4 *) cur->data, (const float4 *) f_raw->data, (float4 *) dst->data, n4);
++    } else {
++        const unsigned int blocks = (unsigned int) std::min<int64_t>((n + block_size - 1) / block_size, 65535);
++        ggml_cuda_kernel_launch(loop_ctrl_forget_f32,
++                ggml_cuda_kernel_launch_params(dim3(blocks, 1, 1), dim3(block_size, 1, 1), 0, ctx.stream()),
++                (const float *) cur->data, (const float *) f_raw->data, (float *) dst->data, n);
++    }
++}
++
++static __global__ void loop_ctrl_gain_f32_vec4(
++        const float4 * acc, const float4 * msg, const float4 * g_raw, float4 * dst, const int64_t n4) {
++    ggml_cuda_pdl_lc();
++    const int64_t stride = (int64_t) gridDim.x * blockDim.x;
++    ggml_cuda_pdl_sync();
++    for (int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; i < n4; i += stride) {
++        const float4 a = acc[i];
++        const float4 m = msg[i];
++        const float4 g = g_raw[i];
++        float4 o;
++        o.x = loop_ctrl_gain_exact(a.x, m.x, g.x);
++        o.y = loop_ctrl_gain_exact(a.y, m.y, g.y);
++        o.z = loop_ctrl_gain_exact(a.z, m.z, g.z);
++        o.w = loop_ctrl_gain_exact(a.w, m.w, g.w);
++        dst[i] = o;
++    }
++}
++
++static __global__ void loop_ctrl_gain_f32(
++        const float * acc, const float * msg, const float * g_raw, float * dst, const int64_t n) {
++    ggml_cuda_pdl_lc();
++    const int64_t stride = (int64_t) gridDim.x * blockDim.x;
++    ggml_cuda_pdl_sync();
++    for (int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; i < n; i += stride) {
++        dst[i] = loop_ctrl_gain_exact(acc[i], msg[i], g_raw[i]);
++    }
++}
++
++void ggml_cuda_op_loop_ctrl_gain(ggml_backend_cuda_context & ctx,
++        const ggml_tensor * acc, const ggml_tensor * msg, const ggml_tensor * g_raw, ggml_tensor * dst) {
++    const int64_t n = ggml_nelements(dst);
++    GGML_ASSERT(n > 0);
++    constexpr int block_size = 256;
++    const bool use_vec4 = (n % 4 == 0) &&
++        (((uintptr_t) acc->data | (uintptr_t) msg->data | (uintptr_t) g_raw->data | (uintptr_t) dst->data) % 16 == 0);
++    if (use_vec4) {
++        const int64_t n4 = n / 4;
++        const unsigned int blocks = (unsigned int) std::min<int64_t>((n4 + block_size - 1) / block_size, 65535);
++        ggml_cuda_kernel_launch(loop_ctrl_gain_f32_vec4,
++                ggml_cuda_kernel_launch_params(dim3(blocks, 1, 1), dim3(block_size, 1, 1), 0, ctx.stream()),
++                (const float4 *) acc->data, (const float4 *) msg->data, (const float4 *) g_raw->data, (float4 *) dst->data, n4);
++    } else {
++        const unsigned int blocks = (unsigned int) std::min<int64_t>((n + block_size - 1) / block_size, 65535);
++        ggml_cuda_kernel_launch(loop_ctrl_gain_f32,
++                ggml_cuda_kernel_launch_params(dim3(blocks, 1, 1), dim3(block_size, 1, 1), 0, ctx.stream()),
++                (const float *) acc->data, (const float *) msg->data, (const float *) g_raw->data, (float *) dst->data, n);
++    }
++}
+diff --git a/ggml/src/ggml-cuda/inkling2.cuh b/ggml/src/ggml-cuda/inkling2.cuh
+index dcffe3e60..930f117e4 100644
+--- a/ggml/src/ggml-cuda/inkling2.cuh
++++ b/ggml/src/ggml-cuda/inkling2.cuh
+@@ -53,3 +53,11 @@ void ggml_cuda_op_depth_mix(ggml_backend_cuda_context & ctx, const ggml_tensor *
+ // loop controller: gate = w_down . [rms_norm(cur); rms_norm(msg)], dst = cur - tanh(w_forget . gate)*cur + tanh(w_gain . gate)*msg
+ void ggml_cuda_op_loop_ctrl(ggml_backend_cuda_context & ctx, const ggml_tensor * cur, const ggml_tensor * msg, float eps,
+         const ggml_tensor * w_down, const ggml_tensor * w_gain, const ggml_tensor * w_forget, ggml_tensor * gate, ggml_tensor * dst);
++
++// prefill loop controller fused elementwise halves (bit-exact):
++// forget: dst = cur - tanh(f_raw)*cur
++void ggml_cuda_op_loop_ctrl_forget(ggml_backend_cuda_context & ctx,
++        const ggml_tensor * cur, const ggml_tensor * f_raw, ggml_tensor * dst);
++// gain: dst = acc + tanh(g_raw)*msg
++void ggml_cuda_op_loop_ctrl_gain(ggml_backend_cuda_context & ctx,
++        const ggml_tensor * acc, const ggml_tensor * msg, const ggml_tensor * g_raw, ggml_tensor * dst);
+-- 
+2.43.0
+

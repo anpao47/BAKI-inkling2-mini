@@ -1,0 +1,293 @@
+From cedc509c56a1e6efe8440f1c66efef5c8fa61525 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Thu, 3 Dec 2026 23:08:03 -0500
+Subject: [PATCH] v7(7c2): fold Inkling 2 table-sinks subtraction into
+ indexed-bias FlashAttention load (bit-exact)
+
+---
+ ggml/src/ggml-cuda/fattn-common.cuh  | 35 ++++++++++++++++---
+ ggml/src/ggml-cuda/fattn-mma-f16.cuh | 25 +++++++++-----
+ ggml/src/ggml-cuda/fattn.cu          | 18 ++++++++++
+ ggml/src/ggml-cuda/fattn.cuh         |  4 +++
+ ggml/src/ggml-cuda/fusion.cu         | 50 ++++++++++++++++++++++++++++
+ 5 files changed, 120 insertions(+), 12 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fattn-common.cuh b/ggml/src/ggml-cuda/fattn-common.cuh
+index a7119f44c..7aac859e3 100644
+--- a/ggml/src/ggml-cuda/fattn-common.cuh
++++ b/ggml/src/ggml-cuda/fattn-common.cuh
+@@ -23,20 +23,42 @@
+ struct fattn_indexed_bias {
+     const float   * table;
+     const int32_t * indices;
++    const float   * query_sinks;
+     int64_t n_bins;
+     int64_t n_keys;
+     int64_t query_stride;
++    int64_t sink_stride;
+ 
+     __device__ fattn_indexed_bias for_head(int64_t first_query, int head) const {
+-        return {table + first_query*query_stride + head*n_bins, indices + first_query*n_keys, n_bins, n_keys, query_stride};
++        return {
++            table + first_query*query_stride + head*n_bins,
++            indices + first_query*n_keys,
++            query_sinks ? query_sinks + first_query*sink_stride + head : nullptr,
++            n_bins, n_keys, query_stride, sink_stride
++        };
+     }
+ 
+     __device__ float add(float mask, int query, int key) const {
+         const int bin = indices[query*n_keys + key];
+-        return bin >= 0 && bin < n_bins ? mask + table[query*query_stride + bin] : mask;
++        if (bin >= 0 && bin < n_bins) {
++            float val = table[query*query_stride + bin];
++            if (query_sinks) {
++                val = __fsub_rn(val, query_sinks[query*sink_stride]);
++            }
++            return mask + val;
++        }
++        return mask;
+     }
+ };
+ 
++struct ggml_cuda_fattn_bias_sinks_override {
++    const ggml_tensor * dst         = nullptr;
++    const ggml_tensor * bias_table  = nullptr;
++    const ggml_tensor * query_sinks = nullptr;
++};
++
++ggml_cuda_fattn_bias_sinks_override & ggml_cuda_fattn_get_bias_sinks_override();
++
+ // ggml-cpu returns zero for the 0/0 of a fully masked query.
+ static __device__ __forceinline__ float fattn_normalize(float value, float rowsum) {
+     return value == 0.0f && rowsum == 0.0f ? 0.0f : value/rowsum;
+@@ -1325,8 +1347,11 @@ void launch_fattn(
+     const ggml_tensor * kv_rows = dst->src[5];
+ 
+     const bool has_bias = ggml_flash_attn_ext_has_indexed_bias(dst);
+-    const ggml_tensor * bias_table   = has_bias ? dst->src[6] : nullptr;
++    const auto & bias_ov = ggml_cuda_fattn_get_bias_sinks_override();
++    const bool use_bias_ov = has_bias && bias_ov.dst == dst && bias_ov.bias_table != nullptr && bias_ov.query_sinks != nullptr;
++    const ggml_tensor * bias_table   = use_bias_ov ? bias_ov.bias_table  : (has_bias ? dst->src[6] : nullptr);
+     const ggml_tensor * bias_indices = has_bias ? dst->src[7] : nullptr;
++    const ggml_tensor * query_sinks  = use_bias_ov ? bias_ov.query_sinks : nullptr;
+ 
+     // with kv_rows the kernel iterates over the mask columns and reads K/V rows through kv_rows
+     const int64_t n_kv_cols = kv_rows ? kv_rows->ne[0] : K->ne[1];
+@@ -1638,9 +1663,11 @@ void launch_fattn(
+         mask ? int64_t(mask->nb[3] / sizeof(half)) : 0,
+         fattn_indexed_bias{has_bias ? (const float   *) bias_table->data : nullptr,
+                            has_bias ? (const int32_t *) bias_indices->data : nullptr,
++                           query_sinks ? (const float *) query_sinks->data : nullptr,
+                            has_bias ? bias_table->ne[0] : 0,
+                            has_bias ? bias_indices->ne[0] : 0,
+-                           has_bias ? bias_table->ne[0]*bias_table->ne[1] : 0}
++                           has_bias ? bias_table->ne[0]*bias_table->ne[1] : 0,
++                           query_sinks ? query_sinks->ne[1] : 0}
+     );
+     CUDA_CHECK(cudaGetLastError());
+ 
+diff --git a/ggml/src/ggml-cuda/fattn-mma-f16.cuh b/ggml/src/ggml-cuda/fattn-mma-f16.cuh
+index df1ef5d69..8c94b4d33 100644
+--- a/ggml/src/ggml-cuda/fattn-mma-f16.cuh
++++ b/ggml/src/ggml-cuda/fattn-mma-f16.cuh
+@@ -731,7 +731,11 @@ static __device__ __forceinline__ void flash_attn_ext_f16_iter(
+                             const int32_t bin = tile_bias_idx[j*stride_tile_bias_idx + i];
+                             if (bin >= 0 && bin < bias.n_bins) {
+                                 const int j_vram = fastmodulo(jt*ncols1 + j, ne01);
+-                                m += bias.table[int64_t(j_vram)*bias.query_stride + int64_t(c)*bias.n_bins + bin];
++                                float bval = bias.table[int64_t(j_vram)*bias.query_stride + int64_t(c)*bias.n_bins + bin];
++                                if (bias.query_sinks) {
++                                    bval = __fsub_rn(bval, bias.query_sinks[int64_t(j_vram)*bias.sink_stride + c]);
++                                }
++                                m += bval;
+                             }
+                         }
+                     }
+@@ -800,6 +804,8 @@ static __device__ __forceinline__ void flash_attn_ext_f16_iter(
+             const int j_vram_t = fastmodulo(jt*ncols1 + j_t, ne01);
+             const float * const __restrict__ table_row_t =
+                 valid_head ? (bias.table + int64_t(j_vram_t)*bias.query_stride + int64_t(c_t)*bias.n_bins) : nullptr;
++            const float query_sink_t =
++                (valid_head && bias.query_sinks) ? bias.query_sinks[int64_t(j_vram_t)*bias.sink_stride + c_t] : 0.0f;
+             const int32_t * const __restrict__ bias_idx_row_t = tile_bias_idx + j_t*stride_tile_bias_idx;
+ #endif // defined(AMD_WMMA_AVAILABLE) || defined(AMD_MFMA_AVAILABLE)
+ #pragma unroll
+@@ -813,7 +819,7 @@ static __device__ __forceinline__ void flash_attn_ext_f16_iter(
+                     if (table_row_t) {
+                         const int32_t bin = bias_idx_row_t[i];
+                         if (bin >= 0 && bin < bias.n_bins) {
+-                            m += table_row_t[bin];
++                            m += __fsub_rn(table_row_t[bin], query_sink_t);
+                         }
+                     }
+                     KQ_C[i00/(np*T_C_KQ::J)].x[l] += slope * m;
+@@ -829,10 +835,10 @@ static __device__ __forceinline__ void flash_attn_ext_f16_iter(
+                         const int32_t bin0 = bias_idx_row_t[k_loc + 0];
+                         const int32_t bin1 = bias_idx_row_t[k_loc + 1];
+                         if (bin0 >= 0 && bin0 < bias.n_bins) {
+-                            tmp.x += table_row_t[bin0];
++                            tmp.x += __fsub_rn(table_row_t[bin0], query_sink_t);
+                         }
+                         if (bin1 >= 0 && bin1 < bias.n_bins) {
+-                            tmp.y += table_row_t[bin1];
++                            tmp.y += __fsub_rn(table_row_t[bin1], query_sink_t);
+                         }
+                     }
+ #else
+@@ -844,13 +850,14 @@ static __device__ __forceinline__ void flash_attn_ext_f16_iter(
+                         const int j_vram = fastmodulo(jt*ncols1 + j, ne01);
+                         const float * const __restrict__ table_row =
+                             bias.table + int64_t(j_vram)*bias.query_stride + int64_t(c)*bias.n_bins;
++                        const float query_sink = bias.query_sinks ? bias.query_sinks[int64_t(j_vram)*bias.sink_stride + c] : 0.0f;
+                         const int32_t bin0 = tile_bias_idx[j*stride_tile_bias_idx + k_loc + 0];
+                         const int32_t bin1 = tile_bias_idx[j*stride_tile_bias_idx + k_loc + 1];
+                         if (bin0 >= 0 && bin0 < bias.n_bins) {
+-                            tmp.x += table_row[bin0];
++                            tmp.x += __fsub_rn(table_row[bin0], query_sink);
+                         }
+                         if (bin1 >= 0 && bin1 < bias.n_bins) {
+-                            tmp.y += table_row[bin1];
++                            tmp.y += __fsub_rn(table_row[bin1], query_sink);
+                         }
+                     }
+ #endif // defined(AMD_WMMA_AVAILABLE) || defined(AMD_MFMA_AVAILABLE)
+@@ -2134,7 +2141,8 @@ static __global__ void flash_attn_ext_f16(
+         const fattn_indexed_bias tile_bias = indexed_bias ? fattn_indexed_bias{
+             bias.table   + int64_t(sequence)*ne01.z*bias.query_stride + int64_t(zt_Q)*bias.n_bins,
+             bias.indices + int64_t(sequence)*ne01.z*bias.n_keys,
+-            bias.n_bins, bias.n_keys, bias.query_stride
++            bias.query_sinks ? bias.query_sinks + int64_t(sequence)*ne01.z*bias.sink_stride + zt_Q : nullptr,
++            bias.n_bins, bias.n_keys, bias.query_stride, bias.sink_stride
+         } : bias;
+         if (kb0_start == 0) {
+             constexpr bool needs_fixup = false; // CUDA block is working on an entire tile.
+@@ -2192,7 +2200,8 @@ static __global__ void flash_attn_ext_f16(
+     const fattn_indexed_bias tile_bias = indexed_bias ? fattn_indexed_bias{
+         bias.table   + int64_t(sequence)*ne01.z*bias.query_stride + int64_t(zt_Q)*bias.n_bins,
+         bias.indices + int64_t(sequence)*ne01.z*bias.n_keys,
+-        bias.n_bins, bias.n_keys, bias.query_stride
++        bias.query_sinks ? bias.query_sinks + int64_t(sequence)*ne01.z*bias.sink_stride + zt_Q : nullptr,
++        bias.n_bins, bias.n_keys, bias.query_stride, bias.sink_stride
+     } : bias;
+     constexpr bool is_fixup = true; // Last index writes its data to fixup buffer to avoid data races with other blocks.
+     constexpr bool needs_fixup = false;
+diff --git a/ggml/src/ggml-cuda/fattn.cu b/ggml/src/ggml-cuda/fattn.cu
+index c3adb013a..335d52440 100644
+--- a/ggml/src/ggml-cuda/fattn.cu
++++ b/ggml/src/ggml-cuda/fattn.cu
+@@ -892,3 +892,21 @@ void ggml_cuda_flash_attn_ext(ggml_backend_cuda_context & ctx, ggml_tensor * dst
+ bool ggml_cuda_flash_attn_ext_supported(int device, const ggml_tensor * dst) {
+     return ggml_cuda_get_best_fattn_kernel(device, dst) != BEST_FATTN_KERNEL_NONE;
+ }
++
++ggml_cuda_fattn_bias_sinks_override & ggml_cuda_fattn_get_bias_sinks_override() {
++    static thread_local ggml_cuda_fattn_bias_sinks_override ov;
++    return ov;
++}
++
++void ggml_cuda_flash_attn_ext_fused_sinks(
++        ggml_backend_cuda_context & ctx, ggml_tensor * dst,
++        const ggml_tensor * bias_table, const ggml_tensor * query_sinks) {
++    auto & ov = ggml_cuda_fattn_get_bias_sinks_override();
++    struct guard_t {
++        ggml_cuda_fattn_bias_sinks_override & ref;
++        ggml_cuda_fattn_bias_sinks_override   prev;
++        ~guard_t() { ref = prev; }
++    } guard{ ov, ov };
++    ov = { dst, bias_table, query_sinks };
++    ggml_cuda_flash_attn_ext(ctx, dst);
++}
+diff --git a/ggml/src/ggml-cuda/fattn.cuh b/ggml/src/ggml-cuda/fattn.cuh
+index f9a7e15fb..3b48726fa 100644
+--- a/ggml/src/ggml-cuda/fattn.cuh
++++ b/ggml/src/ggml-cuda/fattn.cuh
+@@ -2,6 +2,10 @@
+ 
+ void ggml_cuda_flash_attn_ext(ggml_backend_cuda_context & ctx, ggml_tensor * dst);
+ 
++void ggml_cuda_flash_attn_ext_fused_sinks(
++    ggml_backend_cuda_context & ctx, ggml_tensor * dst,
++    const ggml_tensor * bias_table, const ggml_tensor * query_sinks);
++
+ bool ggml_cuda_flash_attn_ext_supported(int device, const ggml_tensor * dst);
+ 
+ size_t ggml_cuda_flash_attn_ext_get_alloc_size(int device, const ggml_tensor * dst);
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 8de13626b..8a2a12ab3 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -4,6 +4,7 @@
+ #include "dsv4-hc.cuh"
+ #include "fp8.cuh"
+ #include "gated_delta_net.cuh"
++#include "fattn.cuh"
+ #include "inkling2.cuh"
+ #include "mmq.cuh"
+ #include "mmq-few.cuh"
+@@ -2008,6 +2009,53 @@ static int ggml_cuda_try_fuse_short_conv(ggml_backend_cuda_context * cuda_ctx, g
+     return n - 1;
+ }
+ 
++static bool ggml_cuda_fattn_sink_fuse_disabled() {
++    static const bool disabled = []() {
++        const char * v = getenv("GGML_CUDA_FATTN_SINK_FUSE_DISABLE");
++        return v != nullptr && v[0] != '\0' && v[0] != '0';
++    }();
++    return disabled;
++}
++
++// fold Inkling 2 `table = sub(table_raw, reshape(sinks, [1, n_head, n_tokens]))` into indexed-bias FlashAttention:
++// exp(s - t)/(exp(z) + sum exp(s - t)) == exp(s)/(exp(z + t) + sum exp(s))
++static int ggml_cuda_try_fuse_fattn_indexed_bias_sinks(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
++    if (ggml_cuda_inkling2_fuse_disabled() || ggml_cuda_fattn_sink_fuse_disabled() || i + 2 > cgraph->n_nodes) {
++        return 0;
++    }
++    static constexpr ggml_op ops[] = { GGML_OP_SUB, GGML_OP_FLASH_ATTN_EXT };
++    ggml_tensor * sub = cgraph->nodes[i];
++    ggml_tensor * fa  = cgraph->nodes[i + 1];
++    if (sub->op != GGML_OP_SUB || fa->op != GGML_OP_FLASH_ATTN_EXT) {
++        return 0;
++    }
++    if (!ggml_flash_attn_ext_has_indexed_bias(fa) || fa->src[6] != sub || fa->src[4] == nullptr) {
++        return 0;
++    }
++    const ggml_tensor * table_raw = sub->src[0];
++    const ggml_tensor * sinks_3d  = sub->src[1];
++    if (!table_raw || !sinks_3d) {
++        return 0;
++    }
++    if (table_raw->type != GGML_TYPE_F32 || sinks_3d->type != GGML_TYPE_F32 ||
++        !ggml_is_contiguous(table_raw) || !ggml_is_contiguous(sinks_3d) ||
++        !ggml_are_same_shape(table_raw, sub)) {
++        return 0;
++    }
++    if (sinks_3d->ne[0] != 1 || sinks_3d->ne[1] != sub->ne[1] || sinks_3d->ne[2] != sub->ne[2] || sinks_3d->ne[3] != 1) {
++        return 0;
++    }
++    const int out = i + 1;
++    if (!ggml_can_fuse_subgraph(cgraph, i, 2, ops, &out, 1) ||
++        !ggml_cuda_check_fusion_memory_ranges(cgraph, i, 2, &out, 1) ||
++        ggml_cuda_tensors_overlap(table_raw, fa) || ggml_cuda_tensors_overlap(sinks_3d, fa)) {
++        return 0;
++    }
++
++    ggml_cuda_flash_attn_ext_fused_sinks(*cuda_ctx, fa, table_raw, sinks_3d);
++    return 1;
++}
++
+ static int ggml_cuda_try_fuse_inkling2(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
+     switch (cgraph->nodes[i]->op) {
+         case GGML_OP_CONCAT:
+@@ -2027,6 +2075,8 @@ static int ggml_cuda_try_fuse_inkling2(ggml_backend_cuda_context * cuda_ctx, ggm
+             return ggml_cuda_try_fuse_situ(cuda_ctx, cgraph, i);
+         case GGML_OP_UNARY:
+             return ggml_cuda_try_fuse_loop_ctrl_apply_half(cuda_ctx, cgraph, i);
++        case GGML_OP_SUB:
++            return ggml_cuda_try_fuse_fattn_indexed_bias_sinks(cuda_ctx, cgraph, i);
+         default:
+             return 0;
+     }
+-- 
+2.43.0
+
