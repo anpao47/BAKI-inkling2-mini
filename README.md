@@ -1,6 +1,7 @@
 # BAKI Inkling 2 Mini on RX 9070
 
 > **Current Status (2026-12-03):** **V5 (`v5_t3_loopctrl_gfx1201`, commit `ce524843e`, `96K/b2048/ub1024/D4`)** is now the promoted daily reference (`23.53 s` Hermes wall `-5.17%` vs V4 / `-23.3%` vs V3, `4,418 J` `-23.4%` vs V3, `2,000 tok/s` cold 8K, `12/12` coding+admin, `3/3` 87.5K & `6/6` 120K needles across two qualified 128K profiles `ub512 q8/q8` and `ub1024 q8/q4`, `190/190` 10-cycle soak, `1,492 MiB` free VRAM). See [docs/V5-PROMOTION-2026-12-03.md](docs/V5-PROMOTION-2026-12-03.md) and [v5_release/V5_SOURCE_AND_BUILD_PROVENANCE.md](v5_release/V5_SOURCE_AND_BUILD_PROVENANCE.md). Preserved/immutable V4 (`4cb56b200`, [docs/V4-PROMOTION-2026-12-03.md](docs/V4-PROMOTION-2026-12-03.md), [v4_release/](v4_release/)), frozen V3 (`6117d0628`), and V2 (`ec3dac264`) remain intact on disk with instant rollback scripts (`rollback_daily_to_v4.sh`, `rollback_daily_to_v3.sh`, `rollback_daily_to_v2.sh`).
+- **Next-Stage Handoff (V6 Roadmap):** See [`docs/V6-NEXT-STAGE-HANDOFF.md`](docs/V6-NEXT-STAGE-HANDOFF.md) for the phased V6 plan, `rocprofv3` bottleneck map, safety gates, and pickup prompt.
 
 This repo preserves the frozen V3 source handoff from Gemini Neon and tracks subsequent Astra/Codex qualification and optimization. The goal is reliable completed Hermes coding and administrative work on a 16 GiB RX 9070 before optimizing raw throughput.
 

@@ -4,6 +4,7 @@
 
 > **2026-12-03 V5 Promotion:** **V5 (`v5_t3_loopctrl_gfx1201`, commit `ce524843e`, `96K/b2048/ub1024/D4`, 23.53 s / 4,418 J vs V3 30.69 s / 5,767 J) superseded V4 (`4cb56b200`)** as the promoted 96K daily reference and added two qualified 128K profiles (`ub512 q8/q8`, `ub1024 q8/q4`).
 > Full V5 promotion report and provenance: [V5-PROMOTION-2026-12-03.md](V5-PROMOTION-2026-12-03.md) and [../v5_release/](../v5_release/) ([V5_SOURCE_AND_BUILD_PROVENANCE.md](../v5_release/V5_SOURCE_AND_BUILD_PROVENANCE.md)).
+> **Next-stage optimization handoff:** To continue into V6 optimization (quantized DSpark drafter, 96K `V=q4_0` / 64K `f16` KV checks, `FA occ=2` 0-spill variants, `rocprofv3` prefill vectorization, and RDNA 4 `M=5` MoE tuning), see [`docs/V6-NEXT-STAGE-HANDOFF.md`](V6-NEXT-STAGE-HANDOFF.md).
 
 > **2026-12-03 Update:** **2026-12-03 optimization resumed and promoted V4 (`4cb56b200`, `96K/b1024/ub1024/D4`, 24.76 s / 4,669 J vs V3 30.69 s / 5,767 J)** as the daily reference.
 > Full qualification results, post-V4 plan, and build provenance: [V4-PROMOTION-2026-12-03.md](V4-PROMOTION-2026-12-03.md) and [../v4_release/V4_SOURCE_AND_BUILD_PROVENANCE.md](../v4_release/V4_SOURCE_AND_BUILD_PROVENANCE.md).
