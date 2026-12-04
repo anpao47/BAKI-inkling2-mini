@@ -1,0 +1,63 @@
+From 3f7f38f4827f1bd6bb7f1e82803c917f2c0ca052 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Fri, 4 Dec 2026 17:30:51 -0500
+Subject: [PATCH 4/4] v10(10c2): RDNA 4 SWA=1024 native Q8_0/Q4_0 & Q8_0/Q8_0
+ WMMA FA (ncols2=2, 0 B spill, -80 KV dequants/step)
+
+---
+ ggml/src/ggml-cuda/fattn.cu | 31 ++++++++++++++++++++++++++++---
+ 1 file changed, 28 insertions(+), 3 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fattn.cu b/ggml/src/ggml-cuda/fattn.cu
+index 12f5453da..7da5777c9 100644
+--- a/ggml/src/ggml-cuda/fattn.cu
++++ b/ggml/src/ggml-cuda/fattn.cu
+@@ -239,6 +239,21 @@ static int ggml_cuda_flash_attn_ext_mma_f16_get_ncols2(const int cc, const ggml_
+ 
+     // On Volta and RDNA it is preferable to minimize wasted compute vs. duplicate I/O for the mask:
+     if (cc == GGML_CUDA_CC_VOLTA || (amd_wmma_available(cc) && gqa_ratio % 2 == 0)) {
++        static const bool swa_native_qkv_disabled = []() {
++            const char * e = getenv("GGML_CUDA_FA_SWA_NATIVE_QKV_DISABLE");
++            return e != nullptr && e[0] != '\0' && atoi(e) != 0;
++        }();
++        // Phase 10C-2: For RDNA 4 SWA=1024 indexed-bias DSpark verify (M=5..8, n_kv=512..2048, Q8_0/Q4_0 or Q8_0/Q8_0),
++        // ncols2=2 (ncols1=8 -> ncols=16, 0 B spill) doubles CTA parallelism (8 vs 4 tiles) and eliminates 80 KV dequants/step.
++        const bool is_rdna4_swa_qkv = !swa_native_qkv_disabled && GGML_CUDA_CC_IS_RDNA4(cc) &&
++            !kv_rows && Q->ne[0] == 128 && V->ne[0] == 128 &&
++            Q->ne[1] >= 5 && Q->ne[1] <= 8 && n_kv >= 512 && n_kv <= 2048 &&
++            ggml_flash_attn_ext_has_indexed_bias(dst) &&
++            ((K->type == GGML_TYPE_Q8_0 && V->type == GGML_TYPE_Q4_0) ||
++             (K->type == GGML_TYPE_Q8_0 && V->type == GGML_TYPE_Q8_0));
++        if (is_rdna4_swa_qkv) {
++            return 2;
++        }
+         int ncols2 = 1;
+         while (gqa_ratio % (2*ncols2) == 0 && ncols2 < ncols2_max) {
+             ncols2 *= 2;
+@@ -765,10 +780,20 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
+             const int ncols2 = ggml_cuda_flash_attn_ext_mma_f16_get_ncols2(cc, dst);
+             // Empirically calibrated on RDNA 4 (gfx1201) across M=1..256, n_kv=1K..128K, Global & SWA=1024:
+             // - M >= 9 (prefill & warm appends, Global and SWA): WMMA wins universally (-7% to -60%).
+-            // - M in [5..8] (DSpark verify): WMMA wins for n_kv >= 4096 (-1.3% to -25.8% on global layers),
+-            //   while scalar tile wins for n_kv <= 2048 (SWA=1024 ring layers & short-context decode).
++            static const bool swa_native_qkv_disabled = []() {
++                const char * e = getenv("GGML_CUDA_FA_SWA_NATIVE_QKV_DISABLE");
++                return e != nullptr && e[0] != '\0' && atoi(e) != 0;
++            }();
++            const bool swa_native_qkv = !swa_native_qkv_disabled &&
++                Q->ne[0] == 128 && V->ne[0] == 128 && Q->ne[1] >= 5 && Q->ne[1] <= 8 &&
++                n_kv >= 512 && n_kv <= 2048 &&
++                ((K->type == GGML_TYPE_Q8_0 && V->type == GGML_TYPE_Q4_0) ||
++                 (K->type == GGML_TYPE_Q8_0 && V->type == GGML_TYPE_Q8_0));
++            // - M >= 9 (prefill & warm appends, Global and SWA): WMMA wins universally (-7% to -60%).
++            // - M in [5..8] (DSpark verify): native Q8_0/Q4_0 & Q8_0/Q8_0 WMMA wins for both global (n_kv >= 4096)
++            //   and SWA=1024 ring layers (n_kv in [512..2048], ncols2=2, 0 B spill, eliminating 80 KV dequants/step).
+             // - M in [2..4]: scalar tile wins across almost all KV lengths.
+-            if (ncols2 >= 2 && (Q->ne[1] >= 9 || (Q->ne[1] >= 5 && n_kv >= 4096))) {
++            if (ncols2 >= 2 && (Q->ne[1] >= 9 || (Q->ne[1] >= 5 && (n_kv >= 4096 || swa_native_qkv)))) {
+                 return BEST_FATTN_KERNEL_MMA_F16;
+             }
+         }
+-- 
+2.43.0
+

@@ -1,0 +1,272 @@
+From 87681ea4d28e043822406ad6148143fd727adeb0 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Fri, 4 Dec 2026 16:00:43 -0500
+Subject: [PATCH 2/4] v10(10a2): elide 48 attn_rel_bias PAD launches via dim-1
+ zero-pad in RDNA 4 K=16 GEMM (bit-exact)
+
+---
+ ggml/src/ggml-cuda/fusion.cu    | 131 ++++++++++++++++++++++++++++++++
+ ggml/src/ggml-cuda/fusion.cuh   |   3 +
+ ggml/src/ggml-cuda/ggml-cuda.cu |  10 +++
+ ggml/src/ggml-cuda/inkling2.cu  |  18 +++--
+ ggml/src/ggml-cuda/inkling2.cuh |   1 +
+ 5 files changed, 157 insertions(+), 6 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 4fb9c70cc..3f39e8de0 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -1554,6 +1554,137 @@ static bool planar_dm_is_elided(const ggml_tensor * t) {
+ }
+ } // namespace
+ 
++namespace {
++struct pad_k16_state {
++    std::unordered_set<const ggml_tensor *> elided_pad;
++    std::unordered_map<const ggml_tensor *, std::pair<const ggml_tensor *, int64_t>> fused_mm;
++    bool active = false;
++
++    void clear() {
++        elided_pad.clear();
++        fused_mm.clear();
++        active = false;
++    }
++};
++
++thread_local pad_k16_state g_pad_k16;
++
++static bool pad_k16_disabled() {
++    static const bool disabled = []() {
++        const char * v1 = getenv("GGML_CUDA_INKLING2_FUSE_DISABLE");
++        if (v1 != nullptr && v1[0] != 0 && v1[0] != '0') return true;
++        const char * v2 = getenv("GGML_CUDA_PAD_K16_DISABLE");
++        if (v2 != nullptr && v2[0] != 0 && v2[0] != '0') return true;
++        const char * v3 = getenv("GGML_CUDA_MM_K16_DISABLE");
++        return v3 != nullptr && v3[0] != 0 && v3[0] != '0';
++    }();
++    return disabled;
++}
++} // namespace
++
++void ggml_cuda_pad_k16_clear() {
++    g_pad_k16.clear();
++}
++
++void ggml_cuda_pad_k16_prepare(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph) {
++    g_pad_k16.clear();
++    if (pad_k16_disabled() || cgraph == nullptr || cgraph->n_nodes < 2) {
++        return;
++    }
++    const int cc = ggml_cuda_info().devices[cuda_ctx->device].cc;
++    if (!GGML_CUDA_CC_IS_RDNA4(cc)) {
++        return;
++    }
++
++    // Fast O(n) scan with zero per-call hash lookups on non-PAD nodes:
++    // record candidate PAD nodes (at most ~48), then verify single-use consumer in a tight loop.
++    std::vector<int> pad_indices;
++    pad_indices.reserve(64);
++    const void * min_pad = (const void *) UINTPTR_MAX;
++    const void * max_pad = nullptr;
++    for (int i = 0; i < cgraph->n_nodes - 1; ++i) {
++        const ggml_tensor * node = cgraph->nodes[i];
++        if (node->op != GGML_OP_PAD) continue;
++        if (node->type != GGML_TYPE_F32 || node->src[0] == nullptr || node->src[0]->type != GGML_TYPE_F32) continue;
++        if ((node->flags & GGML_TENSOR_FLAG_OUTPUT) != 0) continue;
++        const int32_t * op = (const int32_t *) node->op_params;
++        if (op[0] != 0 || op[1] != 0 || op[2] != 0 || op[3] <= 0 ||
++            op[4] != 0 || op[5] != 0 || op[6] != 0 || op[7] != 0 || op[8] != 0) continue;
++        const ggml_tensor * src0 = node->src[0];
++        if (src0->op != GGML_OP_NONE || src0->buffer == nullptr ||
++            ggml_backend_buffer_get_usage(src0->buffer) != GGML_BACKEND_BUFFER_USAGE_WEIGHTS) continue;
++        if (src0->ne[0] != 16 || src0->ne[2] != 1 || src0->ne[3] != 1 || src0->ne[1] < 64 ||
++            !ggml_is_contiguous(src0) || ((uintptr_t) src0->data % alignof(float4)) != 0) continue;
++        if (node->ne[1] != src0->ne[1] + op[3]) continue;
++        pad_indices.push_back(i);
++        if ((const void *) node < min_pad) min_pad = node;
++        if ((const void *) node > max_pad) max_pad = node;
++    }
++    if (pad_indices.empty()) {
++        return;
++    }
++
++    std::unordered_map<const ggml_tensor *, int> pad_slot;
++    pad_slot.reserve(pad_indices.size() * 2);
++    for (size_t k = 0; k < pad_indices.size(); ++k) {
++        pad_slot[cgraph->nodes[pad_indices[k]]] = (int) k;
++    }
++    std::vector<int> use_cnt(pad_indices.size(), 0);
++    std::vector<const ggml_tensor *> consumer(pad_indices.size(), nullptr);
++
++    // Only touch hash map when pointer falls inside [min_pad, max_pad] and is a PAD op
++    for (int i = 0; i < cgraph->n_nodes; ++i) {
++        const ggml_tensor * node = cgraph->nodes[i];
++        if (node->view_src != nullptr && node->view_src->op == GGML_OP_PAD &&
++            (const void *) node->view_src >= min_pad && (const void *) node->view_src <= max_pad) {
++            auto it = pad_slot.find(node->view_src);
++            if (it != pad_slot.end()) use_cnt[it->second] += 2;
++        }
++        for (int s = 0; s < GGML_MAX_SRC; ++s) {
++            const ggml_tensor * src = node->src[s];
++            if (src == nullptr) break;
++            if (src->op != GGML_OP_PAD) continue;
++            if ((const void *) src < min_pad || (const void *) src > max_pad) continue;
++            auto it = pad_slot.find(src);
++            if (it != pad_slot.end()) {
++                const int idx = it->second;
++                use_cnt[idx] += 1;
++                if (use_cnt[idx] == 1 && s == 0 && node->op == GGML_OP_MUL_MAT) {
++                    consumer[idx] = node;
++                } else {
++                    consumer[idx] = nullptr;
++                }
++            }
++        }
++    }
++
++    for (size_t k = 0; k < pad_indices.size(); ++k) {
++        if (use_cnt[k] != 1 || consumer[k] == nullptr) continue;
++        const ggml_tensor * pad = cgraph->nodes[pad_indices[k]];
++        const ggml_tensor * mm  = consumer[k];
++        if (!ggml_cuda_should_use_mul_mat_k16_f32(pad, mm->src[1], mm, cc)) continue;
++        if (ggml_cuda_tensors_overlap(pad->src[0], mm)) continue;
++        g_pad_k16.elided_pad.insert(pad);
++        g_pad_k16.fused_mm[mm] = { pad->src[0], pad->ne[1] };
++    }
++    g_pad_k16.active = !g_pad_k16.elided_pad.empty();
++}
++
++bool ggml_cuda_pad_k16_handle(ggml_backend_cuda_context * cuda_ctx, ggml_tensor * node) {
++    if (!g_pad_k16.active || node == nullptr) {
++        return false;
++    }
++    if (g_pad_k16.elided_pad.find(node) != g_pad_k16.elided_pad.end()) {
++        return true;
++    }
++    auto it = g_pad_k16.fused_mm.find(node);
++    if (it != g_pad_k16.fused_mm.end()) {
++        ggml_cuda_op_mul_mat_k16_f32_padded(*cuda_ctx, it->second.first, node->src[1], node, it->second.second);
++        return true;
++    }
++    return false;
++}
++
+ void ggml_cuda_planar_depth_mix_clear() {
+     g_planar_dm.clear();
+ }
+diff --git a/ggml/src/ggml-cuda/fusion.cuh b/ggml/src/ggml-cuda/fusion.cuh
+index 100d92684..70e36d4f8 100644
+--- a/ggml/src/ggml-cuda/fusion.cuh
++++ b/ggml/src/ggml-cuda/fusion.cuh
+@@ -15,5 +15,8 @@ void ggml_cuda_fusion_add_alloc_deps(ggml_backend_cuda_context * cuda_ctx, ggml_
+ // Inkling 2 planar depth_mix + zero-copy strided CONT elision (per-graph execution state)
+ void ggml_cuda_planar_depth_mix_prepare(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph);
+ void ggml_cuda_planar_depth_mix_clear();
++void ggml_cuda_pad_k16_prepare(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph);
++bool ggml_cuda_pad_k16_handle(ggml_backend_cuda_context * cuda_ctx, ggml_tensor * node);
++void ggml_cuda_pad_k16_clear();
+ bool ggml_cuda_planar_depth_mix_handle_cont(ggml_backend_cuda_context * cuda_ctx, ggml_tensor * node);
+ bool ggml_cuda_planar_depth_mix_remap_node(const ggml_tensor * node, ggml_tensor & node_out, ggml_tensor (&src_out)[GGML_MAX_SRC]);
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index c650594dd..c9c079b88 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -3387,8 +3387,10 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+ 
+             if (!ggml_cuda_fusion_disabled() && stream_ctx.concurrent_events.empty()) {
+                 ggml_cuda_planar_depth_mix_prepare(cuda_ctx, cgraph);
++                ggml_cuda_pad_k16_prepare(cuda_ctx, cgraph);
+             } else {
+                 ggml_cuda_planar_depth_mix_clear();
++                ggml_cuda_pad_k16_clear();
+             }
+ 
+             for (int i = 0; i < cgraph->n_nodes; i++) {
+@@ -3449,6 +3451,13 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+                     continue;
+                 }
+ 
++                if (!ggml_cuda_fusion_disabled() && ggml_cuda_pad_k16_handle(cuda_ctx, node)) {
++                    if (!is_concurrent_event_active) {
++                        try_launch_concurrent_event(node);
++                    }
++                    continue;
++                }
++
+                 int nodes_to_skip = ggml_cuda_fusion_disabled() ? 0 : ggml_cuda_try_fuse(cuda_ctx, cgraph, i);
+ 
+                 if (nodes_to_skip != 0) {
+@@ -3492,6 +3501,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+                }
+             }
+             ggml_cuda_planar_depth_mix_clear();
++            ggml_cuda_pad_k16_clear();
+         }
+ 
+ #ifdef USE_CUDA_GRAPH
+diff --git a/ggml/src/ggml-cuda/inkling2.cu b/ggml/src/ggml-cuda/inkling2.cu
+index deab8fbcb..7564b57ba 100644
+--- a/ggml/src/ggml-cuda/inkling2.cu
++++ b/ggml/src/ggml-cuda/inkling2.cu
+@@ -785,6 +785,7 @@ static __global__ __launch_bounds__(128, 4) void mul_mat_k16_f32(
+         const float4 * __restrict__ B,
+         float * __restrict__ C,
+         const int64_t M,
++        const int64_t M_src,
+         const int64_t N) {
+     ggml_cuda_pdl_lc();
+     constexpr int BM = 128;
+@@ -816,7 +817,7 @@ static __global__ __launch_bounds__(128, 4) void mul_mat_k16_f32(
+     float4 a1 = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+     float4 a2 = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+     float4 a3 = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+-    if (m < M) {
++    if (m < M_src) {
+         const float4 * a_row = A + m * 4;
+         a0 = a_row[0];
+         a1 = a_row[1];
+@@ -926,9 +927,10 @@ bool ggml_cuda_should_use_mul_mat_k16_f32(const ggml_tensor * src0, const ggml_t
+ #endif
+ }
+ 
+-void ggml_cuda_op_mul_mat_k16_f32(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
+-    const int64_t M = src0->ne[1];
+-    const int64_t N = src1->ne[1] * src1->ne[2] * src1->ne[3];
++void ggml_cuda_op_mul_mat_k16_f32_padded(ggml_backend_cuda_context & ctx, const ggml_tensor * src0_unpadded, const ggml_tensor * src1, ggml_tensor * dst, int64_t M_padded) {
++    const int64_t M     = M_padded;
++    const int64_t M_src = src0_unpadded->ne[1];
++    const int64_t N     = src1->ne[1] * src1->ne[2] * src1->ne[3];
+     constexpr int BM = 128;
+     const unsigned int gx = (unsigned int) ((M + BM - 1) / BM);
+ 
+@@ -937,12 +939,16 @@ void ggml_cuda_op_mul_mat_k16_f32(ggml_backend_cuda_context & ctx, const ggml_te
+         const dim3 grid(gx, (unsigned int) ((N + BN - 1) / BN), 1);
+         const ggml_cuda_kernel_launch_params params(grid, dim3(BM, 1, 1), 0, ctx.stream());
+         ggml_cuda_kernel_launch(mul_mat_k16_f32<BN>, params,
+-            (const float4 *) src0->data, (const float4 *) src1->data, (float *) dst->data, M, N);
++            (const float4 *) src0_unpadded->data, (const float4 *) src1->data, (float *) dst->data, M, M_src, N);
+     } else {
+         constexpr int BN = 8;
+         const dim3 grid(gx, (unsigned int) ((N + BN - 1) / BN), 1);
+         const ggml_cuda_kernel_launch_params params(grid, dim3(BM, 1, 1), 0, ctx.stream());
+         ggml_cuda_kernel_launch(mul_mat_k16_f32<BN>, params,
+-            (const float4 *) src0->data, (const float4 *) src1->data, (float *) dst->data, M, N);
++            (const float4 *) src0_unpadded->data, (const float4 *) src1->data, (float *) dst->data, M, M_src, N);
+     }
+ }
++
++void ggml_cuda_op_mul_mat_k16_f32(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
++    ggml_cuda_op_mul_mat_k16_f32_padded(ctx, src0, src1, dst, src0->ne[1]);
++}
+diff --git a/ggml/src/ggml-cuda/inkling2.cuh b/ggml/src/ggml-cuda/inkling2.cuh
+index fc1250c16..ecb878dc4 100644
+--- a/ggml/src/ggml-cuda/inkling2.cuh
++++ b/ggml/src/ggml-cuda/inkling2.cuh
+@@ -68,3 +68,4 @@ void ggml_cuda_op_loop_ctrl_gain(ggml_backend_cuda_context & ctx,
+ // RDNA 4 specialized K=16 FP32 GEMM (e.g. Inkling 2 attn_rel_bias * Rcur: [16, 1025] x [16, 24*T])
+ bool ggml_cuda_should_use_mul_mat_k16_f32(const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * dst, int cc);
+ void ggml_cuda_op_mul_mat_k16_f32(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst);
++void ggml_cuda_op_mul_mat_k16_f32_padded(ggml_backend_cuda_context & ctx, const ggml_tensor * src0_unpadded, const ggml_tensor * src1, ggml_tensor * dst, int64_t M_padded);
+-- 
+2.43.0
+
