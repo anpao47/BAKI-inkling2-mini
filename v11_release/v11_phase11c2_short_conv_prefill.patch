@@ -1,0 +1,209 @@
+From b5fc20d6f87ca8771a6a636a1ebc00d62d16dc95 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Fri, 4 Dec 2026 22:51:31 -0500
+Subject: [PATCH] v11(11c2): enable bit-exact short_conv_f32 in Ts>8 prefill
+ via pool past/cur staging and run=16 tiling
+
+---
+ ggml/src/ggml-cuda/fusion.cu    | 51 +++++++++++++++++++++++++------
+ ggml/src/ggml-cuda/inkling2.cu  | 53 ++++++++++++++++++++++++++++++---
+ ggml/src/ggml-cuda/inkling2.cuh |  3 ++
+ 3 files changed, 94 insertions(+), 13 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 7445fb465..61ae1a72b 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -3005,25 +3005,37 @@ static int ggml_cuda_try_fuse_short_conv(ggml_backend_cuda_context * cuda_ctx, g
+         return 0;
+     }
+ 
++    static const bool prefill_disabled = []() {
++        const char * v = getenv("GGML_CUDA_SHORT_CONV_PREFILL_DISABLE");
++        return v != nullptr && v[0] != '\0' && v[0] != '0';
++    }();
++    static const int env_run = []() {
++        const char * v = getenv("GGML_CUDA_SHORT_CONV_RUN");
++        return (v != nullptr && v[0] != '\0') ? atoi(v) : 16;
++    }();
++
+     // the kernel reads past, cur, w, the taps and the residual and writes the state and dst. a thread reads the residual
+     // and cur at a token right before it writes dst there, so dst may be either of them in place when one thread has
+     // the whole sequence; any other overlap is rejected
+     const bool cur_in_place = cur->data == dst->data;
++    const bool stage_cur    = !prefill_disabled && cur_in_place && Ts > 64;
+     // one thread runs the whole sequence of a channel, so it reads all its inputs before it writes any output
+-    const bool one_run      = cur_in_place || Ts <= 8;
++    const bool one_run      = (!stage_cur && cur_in_place) || Ts <= 8;
+     // with the recurrent states read in place from the cache, past is the cell itself: a thread reads the K - 1 past
+     // values of its channel into registers before it stores the new ones at the same addresses, so the exact alias is
+-    // safe when one thread has the whole sequence
++    // safe when one thread has the whole sequence. For Ts > 8 (!one_run), stage the small K1*C*S past buffer into pool
++    // scratch so parallel token runs do not race against the state write-back.
+     const bool past_is_cell = one_run && kw == 1 && past->data == cell->data &&
+         past->nb[1] == (size_t) ch_s*sizeof(float) && past->nb[2] == (size_t) seq_s*sizeof(float);
+-    if ((cur_in_place && Ts > 64) || (!cur_in_place && ggml_cuda_tensors_overlap(cur, dst)) ||
++    const bool stage_past   = !prefill_disabled && !past_is_cell && ggml_cuda_tensors_overlap(cell, past);
++    if ((cur_in_place && Ts > 64 && !stage_cur) || (!cur_in_place && ggml_cuda_tensors_overlap(cur, dst)) ||
+         (resid && resid->data != dst->data && ggml_cuda_tensors_overlap(resid, dst)) ||
+         ggml_cuda_tensors_overlap(cell, dst) || (resid && ggml_cuda_tensors_overlap(resid, cell))) {
+         return 0;
+     }
+     for (const ggml_tensor * t : { cell, (const ggml_tensor *) dst }) {
+         for (const ggml_tensor * src : { past, w, dyn }) {
+-            if (t == cell && src == past && past_is_cell) {
++            if (t == cell && src == past && (past_is_cell || stage_past)) {
+                 continue;
+             }
+             if (src && ggml_cuda_tensors_overlap(t, src)) {
+@@ -3035,11 +3047,32 @@ static int ggml_cuda_try_fuse_short_conv(ggml_backend_cuda_context * cuda_ctx, g
+         return 0;
+     }
+ 
++    ggml_cuda_pool_alloc<float> past_scratch(cuda_ctx->pool());
++    ggml_cuda_pool_alloc<float> cur_scratch(cuda_ctx->pool());
++
+     ggml_cuda_short_conv_args args = {};
+-    args.past         = (const float *) past->data;
+-    args.past_s1      = past->nb[1]/sizeof(float);
+-    args.past_s2      = past->nb[2]/sizeof(float);
+-    args.cur          = (const float *) cur->data;
++    if (stage_past) {
++        past_scratch.alloc((size_t) K1 * C * S);
++        ggml_cuda_op_short_conv_copy_past(
++            *cuda_ctx, (const float *) past->data, past_scratch.get(),
++            (int) K1, (int) C, (int) S, past->nb[1]/sizeof(float), past->nb[2]/sizeof(float));
++        args.past    = past_scratch.get();
++        args.past_s1 = K1;
++        args.past_s2 = K1 * C;
++    } else {
++        args.past    = (const float *) past->data;
++        args.past_s1 = past->nb[1]/sizeof(float);
++        args.past_s2 = past->nb[2]/sizeof(float);
++    }
++    if (stage_cur) {
++        cur_scratch.alloc((size_t) C * Ts * S);
++        CUDA_CHECK(cudaMemcpyAsync(
++            cur_scratch.get(), cur->data, (size_t) C * Ts * S * sizeof(float),
++            cudaMemcpyDeviceToDevice, cuda_ctx->stream()));
++        args.cur = cur_scratch.get();
++    } else {
++        args.cur = (const float *) cur->data;
++    }
+     args.w            = (const float *) w->data;
+     args.dyn          = dyn ? (const float *) dyn->data : nullptr;
+     args.dyn_s1       = dyn ? dyn->nb[1]/sizeof(float) : 0;
+@@ -3051,7 +3084,7 @@ static int ggml_cuda_try_fuse_short_conv(ggml_backend_cuda_context * cuda_ctx, g
+     args.state_ch_s   = ch_s;
+     args.state_seq_s  = seq_s;
+     args.kw           = kw;
+-    args.run          = one_run ? Ts : 1;
++    args.run          = one_run ? Ts : ((Ts >= 64 && env_run > 1) ? env_run : 1);
+     args.C            = C;
+     args.K            = K;
+     args.Ts           = Ts;
+diff --git a/ggml/src/ggml-cuda/inkling2.cu b/ggml/src/ggml-cuda/inkling2.cu
+index 3247a0f16..071ed6fae 100644
+--- a/ggml/src/ggml-cuda/inkling2.cu
++++ b/ggml/src/ggml-cuda/inkling2.cu
+@@ -135,7 +135,7 @@ void ggml_cuda_op_situ(ggml_backend_cuda_context & ctx, const ggml_tensor * gate
+ // M = GGML_CUDA_SHORT_CONV_MAX_K slots with zero weights in front, so K needs no template and the sums keep their order.
+ // a thread reads cur at a token before it writes dst there and never again, so dst may be cur itself when a thread has
+ // the whole sequence
+-template <bool has_dyn, bool has_res>
++template <bool has_dyn, bool has_res, bool strict_dyn = false>
+ static __global__ void short_conv_f32(const ggml_cuda_short_conv_args a) {
+     ggml_cuda_pdl_lc();
+     constexpr int M = GGML_CUDA_SHORT_CONV_MAX_K;
+@@ -188,7 +188,17 @@ static __global__ void short_conv_f32(const ggml_cuda_short_conv_args a) {
+ #pragma unroll
+                 for (int lag = 0; lag < M; ++lag) {
+                     if (lag < K) {
++#if defined(GGML_USE_HIP)
++                        if constexpr (strict_dyn) {
++                            float prod = x[M - 1 - lag] * d[lag];
++                            asm("" : "+v"(prod));
++                            y = y + prod;
++                        } else {
++                            y = __fadd_rn(y, __fmul_rn(x[M - 1 - lag], d[lag]));
++                        }
++#else
+                         y = __fadd_rn(y, __fmul_rn(x[M - 1 - lag], d[lag]));
++#endif
+                     }
+                 }
+             }
+@@ -218,6 +228,32 @@ static __global__ void short_conv_f32(const ggml_cuda_short_conv_args a) {
+     }
+ }
+ 
++static __global__ void short_conv_copy_past_f32(
++        const float * __restrict__ src, float * __restrict__ dst,
++        const int K1, const int C, const int S, const int64_t past_s1, const int64_t past_s2) {
++    const int c = blockIdx.x*blockDim.x + threadIdx.x;
++    const int s = blockIdx.y;
++    if (c >= C || s >= S) {
++        return;
++    }
++    const float * ps = src + (int64_t) s*past_s2 + (int64_t) c*past_s1;
++    float * pd = dst + ((int64_t) s*C + c)*K1;
++#pragma unroll
++    for (int k = 0; k < GGML_CUDA_SHORT_CONV_MAX_K - 1; ++k) {
++        if (k < K1) {
++            pd[k] = ps[k];
++        }
++    }
++}
++
++void ggml_cuda_op_short_conv_copy_past(
++        ggml_backend_cuda_context & ctx, const float * src, float * dst,
++        int K1, int C, int S, int64_t past_s1, int64_t past_s2) {
++    const int block_size = 128;
++    const dim3 grid((C + block_size - 1)/block_size, S, 1);
++    short_conv_copy_past_f32<<<grid, dim3(block_size, 1, 1), 0, ctx.stream()>>>(src, dst, K1, C, S, past_s1, past_s2);
++}
++
+ void ggml_cuda_op_short_conv(ggml_backend_cuda_context & ctx, const ggml_cuda_short_conv_args & a) {
+     GGML_ASSERT(a.K >= 2 && a.K <= GGML_CUDA_SHORT_CONV_MAX_K);
+ 
+@@ -226,11 +262,20 @@ void ggml_cuda_op_short_conv(ggml_backend_cuda_context & ctx, const ggml_cuda_sh
+     const dim3 grid((a.C + block_size - 1)/block_size, std::min(a.S*n_runs, 65535), 1);
+ 
+     const ggml_cuda_kernel_launch_params params(grid, dim3(block_size, 1, 1), 0, ctx.stream());
++    const bool strict_dyn = (a.run < a.Ts);
+     if (a.dyn) {
+-        if (a.res) {
+-            ggml_cuda_kernel_launch(short_conv_f32<true, true>, params, a);
++        if (strict_dyn) {
++            if (a.res) {
++                ggml_cuda_kernel_launch(short_conv_f32<true, true, true>, params, a);
++            } else {
++                ggml_cuda_kernel_launch(short_conv_f32<true, false, true>, params, a);
++            }
+         } else {
+-            ggml_cuda_kernel_launch(short_conv_f32<true, false>, params, a);
++            if (a.res) {
++                ggml_cuda_kernel_launch(short_conv_f32<true, true, false>, params, a);
++            } else {
++                ggml_cuda_kernel_launch(short_conv_f32<true, false, false>, params, a);
++            }
+         }
+     } else {
+         if (a.res) {
+diff --git a/ggml/src/ggml-cuda/inkling2.cuh b/ggml/src/ggml-cuda/inkling2.cuh
+index ecb878dc4..f54c06cf0 100644
+--- a/ggml/src/ggml-cuda/inkling2.cuh
++++ b/ggml/src/ggml-cuda/inkling2.cuh
+@@ -44,6 +44,9 @@ struct ggml_cuda_short_conv_args {
+ };
+ 
+ void ggml_cuda_op_short_conv(ggml_backend_cuda_context & ctx, const ggml_cuda_short_conv_args & args);
++void ggml_cuda_op_short_conv_copy_past(
++        ggml_backend_cuda_context & ctx, const float * src, float * dst,
++        int K1, int C, int S, int64_t past_s1, int64_t past_s2);
+ 
+ // depth mix: states = [stack; rms_norm(cur)], p = softmax(scale*(states . query)), dst = p . states, written as [Q, n, T]
+ // norm_cur false: cur is already normalized
+-- 
+2.43.0
+

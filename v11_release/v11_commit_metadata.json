@@ -1,0 +1,52 @@
+{
+  "release_id": "v11_q8cache_fusions_shortconv_gfx1201",
+  "promoted_date": "2026-12-04",
+  "base_v10_commit": "3f7f38f4827f1bd6bb7f1e82803c917f2c0ca052",
+  "base_v9_commit": "c54c96a0626092b4ae92f3331699c2228aab4eb3",
+  "base_v8_commit": "3af2dd7afdc9bd5be4909e54a30a0ea638b967f3",
+  "base_v7_commit": "cedc509c56a1e6efe8440f1c66efef5c8fa61525",
+  "base_v6_commit": "c8989a86c01e94eca33fadbf235abea2c5f95c82",
+  "base_v5_commit": "ce524843e84d4518491a6bd438092ad7121c2da3",
+  "base_v4_commit": "4cb56b2006739b2844fc28da1d2edd73d28c2352",
+  "base_v3_commit": "6117d06285161071f2f0017bb046a047e1d4945f",
+  "upstream_base_commit": "ec3dac264",
+  "upstream_audit_head": "d293b7dad",
+  "v11_commit": "b5fc20d6f87ca8771a6a636a1ebc00d62d16dc95",
+  "v11_tree": "f6aee6c7be6c185c2202cee682f2ef33561f36bc",
+  "build_number": 12874,
+  "build_host": "neon-bonsai-lab",
+  "target_gpu_arch": "gfx1201",
+  "toolchain_rocm": "TheRock 10.3.0a20261126",
+  "cmake_version": "4.5.1",
+  "custom_patches_on_v10": [
+    "176a0293a (v11(11a1): intra-pass Q8_1 activation quantization cache for MMQ-few/MMVQ/MMQ (bit-exact))",
+    "b44e9583e (v11(11a2): fused RMS_NORM+MUL+Q8_1 quantization into intra-pass Q8_1 cache (BS=1024, bit-exact))",
+    "762383ffb (v11(11b1): fused single-launch loop_ctrl_down+up kernel (192->96 dispatches/step))",
+    "b6a3e463d (v11(11b2): fused l2_clip+FWHT<128> (Q/K) and rms_norm<128>+FWHT<64> (V) (-144 dispatches/step))",
+    "b0734ebcb (v11(11b1+11b2): strict-FMA bit-exact l2_clip+FWHT128 and device-coherent loop_ctrl_fused)",
+    "b5fc20d6f (v11(11c2): enable bit-exact short_conv_f32 in Ts>8 prefill via pool past/cur staging and run=16 tiling)"
+  ],
+  "profiles": {
+    "daily_96k": "config/v11_profile_96k_b2048_ub1024_default.env",
+    "daily_96k_q8q8": "config/v11_profile_96k_b2048_ub1024_q8q8.env",
+    "desktop_64k": "config/v11_profile_64k_b2048_ub1024_desktop.env",
+    "long_128k_q8q8": "config/v11_profile_128k_b2048_ub512_q8q8.env",
+    "long_128k_q8q4": "config/v11_profile_128k_b2048_ub1024_q8q4.env"
+  },
+  "runtime_fallbacks": {
+    "GGML_CUDA_Q8_CACHE_DISABLE": "1 disables V11 11A-1 intra-pass Q8_1 activation quantization cache",
+    "GGML_CUDA_RMS_Q8_FUSE_DISABLE": "1 disables V11 11A-2 fused RMS_NORM+MUL+Q8_1 cache population",
+    "GGML_CUDA_LOOP_CTRL_FUSE_DISABLE": "1 disables V11 11B-1 single-launch loop_ctrl_down+up fusion",
+    "GGML_CUDA_FWHT_FUSE_DISABLE": "1 disables V11 11B-2 fused l2_clip+FWHT<128> & rms_norm<128>+FWHT<64>",
+    "GGML_CUDA_SHORT_CONV_PREFILL_DISABLE": "1 disables V11 11C-2 short_conv_f32 Ts>8 prefill pool staging",
+    "GGML_CUDA_SHORT_CONV_RUN": "overrides V11 11C-2 token-run tile size for Ts>=64 (default 16)",
+    "GGML_CUDA_FA_SWA_NATIVE_QKV_DISABLE": "1 disables V10 10C-2 RDNA 4 SWA=1024 native Q8_0/Q4_0 & Q8_0/Q8_0 ncols2=2 WMMA FA",
+    "GGML_CUDA_MMQ_FEW_WMMA_ID_DISABLE": "1 disables V10 10C-1 RDNA 4 WMMA mmq-few for MUL_MAT_ID",
+    "GGML_CUDA_PAD_K16_DISABLE": "1 disables V10 10A-2 dim-1 zero-pad elision in RDNA 4 K=16 GEMM",
+    "GGML_CUDA_DEPTH_MIX_PLANAR_DISABLE": "1 disables V9 9B-1 planar depth_mix_f32 strided CONT elision",
+    "GGML_CUDA_MM_K16_DISABLE": "1 disables V9 9B-3 RDNA 4 K=16 FP32 GEMM for attn_rel_bias * Rcur",
+    "GGML_CUDA_FA_NATIVE_QKV_DISABLE": "1 disables V8 8C native Q8_0/Q4_0 & Q8_0/Q8_0 WMMA FA decode",
+    "GGML_CUDA_INKLING2_FUSE_DISABLE": "1 disables V7/V9 Inkling2 fusions",
+    "GGML_CUDA_FATTN_SINK_FUSE_DISABLE": "1 disables V7 7C-2 FA sink fold & V10 10A-1 FA sinks_3d alloc_dep"
+  }
+}

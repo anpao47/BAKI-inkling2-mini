@@ -1,0 +1,360 @@
+From b6a3e463d1173bf7f0d47c99d00c334160cad8e0 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Fri, 4 Dec 2026 20:52:50 -0500
+Subject: [PATCH] v11(11b2): fused l2_clip+FWHT<128> (Q/K) and
+ rms_norm<128>+FWHT<64> (V) (-144 dispatches/step, bit-exact)
+
+---
+ ggml/src/ggml-cuda/fusion.cu |  74 ++++++++++++
+ ggml/src/ggml-cuda/norm.cu   | 218 +++++++++++++++++++++++++++++++++++
+ ggml/src/ggml-cuda/norm.cuh  |   5 +
+ 3 files changed, 297 insertions(+)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 9d63bc604..3760cca09 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -7,6 +7,7 @@
+ #include "fp8.cuh"
+ #include "gated_delta_net.cuh"
+ #include "fattn.cuh"
++#include "fwht.cuh"
+ #include "inkling2.cuh"
+ #include "mmq.cuh"
+ #include "mmq-few.cuh"
+@@ -1420,6 +1421,37 @@ static int ggml_cuda_try_fuse_l2_clip(ggml_backend_cuda_context * cuda_ctx, ggml
+             continue;
+         }
+ 
++        static const bool fwht_fuse_disabled = []() {
++            const char * e = getenv("GGML_CUDA_FWHT_FUSE_DISABLE");
++            return e != nullptr && e[0] != '\0' && atoi(e) != 0;
++        }();
++        // Phase 11B-2: Check if immediately followed by RESHAPE -> MUL_MAT(FWHT<128>)
++        if (!fwht_fuse_disabled && x->ne[0] == 128 &&
++            ggml_cuda_info().devices[cuda_ctx->device].warp_size == 32 &&
++            i + n + 2 <= cgraph->n_nodes) {
++            const ggml_tensor * rsh  = cgraph->nodes[i + n];
++            ggml_tensor *       fwht = cgraph->nodes[i + n + 1];
++            if (rsh->op == GGML_OP_RESHAPE && rsh->src[0] == dst &&
++                ggml_cuda_op_mul_mat_use_fwht(fwht) && fwht->src[1] == rsh &&
++                fwht->src[0]->ne[0] == 128 && fwht->type == GGML_TYPE_F32 &&
++                ggml_nelements(fwht) == ggml_nelements(dst)) {
++                ggml_op ops_fwht[6];
++                for (int k = 0; k < n; ++k) ops_fwht[k] = ops[k];
++                ops_fwht[n]     = GGML_OP_RESHAPE;
++                ops_fwht[n + 1] = GGML_OP_MUL_MAT;
++                const int fwht_out = i + n + 1;
++                if (ggml_can_fuse_subgraph(cgraph, i, n + 2, ops_fwht, &fwht_out, 1)) {
++                    const bool fwht_in_place = x->data == fwht->data && ggml_is_contiguous(x);
++                    if ((fwht_in_place || !ggml_cuda_tensors_overlap(x, fwht)) &&
++                        (!w || !ggml_cuda_tensors_overlap(w, fwht)) &&
++                        (!f || !ggml_cuda_tensors_overlap(f, fwht))) {
++                        ggml_cuda_op_l2_clip_fwht128(*cuda_ctx, x, w, l2, sc, f, fwht);
++                        return n + 1;
++                    }
++                }
++            }
++        }
++
+         ggml_cuda_op_l2_clip(*cuda_ctx, x, w, l2, sc, f, dst);
+         return n - 1;
+     }
+@@ -1427,6 +1459,45 @@ static int ggml_cuda_try_fuse_l2_clip(ggml_backend_cuda_context * cuda_ctx, ggml
+     return 0;
+ }
+ 
++static int ggml_cuda_try_fuse_rms_norm_fwht64(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
++    static const bool fwht_fuse_disabled = []() {
++        const char * e = getenv("GGML_CUDA_FWHT_FUSE_DISABLE");
++        return e != nullptr && e[0] != '\0' && atoi(e) != 0;
++    }();
++    if (fwht_fuse_disabled || ggml_cuda_info().devices[cuda_ctx->device].warp_size != 32 || i + 3 > cgraph->n_nodes) {
++        return 0;
++    }
++    const ggml_tensor * rms  = cgraph->nodes[i];
++    const ggml_tensor * rsh  = cgraph->nodes[i + 1];
++    ggml_tensor *       fwht = cgraph->nodes[i + 2];
++    if (rms->op != GGML_OP_RMS_NORM || rsh->op != GGML_OP_RESHAPE || rsh->src[0] != rms) {
++        return 0;
++    }
++    if (!ggml_cuda_op_mul_mat_use_fwht(fwht) || fwht->src[1] != rsh || fwht->src[0]->ne[0] != 64) {
++        return 0;
++    }
++    const ggml_tensor * x = rms->src[0];
++    if (x == nullptr || x->type != GGML_TYPE_F32 || rms->type != GGML_TYPE_F32 || fwht->type != GGML_TYPE_F32) {
++        return 0;
++    }
++    if (x->ne[0] != 128 || x->nb[0] != sizeof(float) || (x->nb[1] % 16) != 0 ||
++        ((uintptr_t) x->data % 16) != 0 || ((uintptr_t) fwht->data % 16) != 0 ||
++        !ggml_is_contiguous(fwht) || ggml_nelements(fwht) != ggml_nelements(rms)) {
++        return 0;
++    }
++    static constexpr ggml_op ops_rf[3] = { GGML_OP_RMS_NORM, GGML_OP_RESHAPE, GGML_OP_MUL_MAT };
++    const int rf_out = i + 2;
++    if (!ggml_can_fuse_subgraph(cgraph, i, 3, ops_rf, &rf_out, 1)) {
++        return 0;
++    }
++    const bool in_place = x->data == fwht->data && ggml_is_contiguous(x);
++    if (!in_place && ggml_cuda_tensors_overlap(x, fwht)) {
++        return 0;
++    }
++    ggml_cuda_op_rms_norm_fwht64(*cuda_ctx, x, rms, fwht);
++    return 2;
++}
++
+ // situ on the halves of a merged gate_up: SCALE -> TANH -> SCALE, SIGMOID, MUL, (up view) SCALE -> TANH -> SCALE, MUL
+ static int ggml_cuda_try_fuse_situ(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
+     static constexpr ggml_op ops[] = {
+@@ -3050,6 +3121,9 @@ static int ggml_cuda_try_fuse_inkling2(ggml_backend_cuda_context * cuda_ctx, ggm
+             }
+             return ggml_cuda_try_fuse_depth_mix(cuda_ctx, cgraph, i);
+         case GGML_OP_RMS_NORM:
++            if (int n = ggml_cuda_try_fuse_rms_norm_fwht64(cuda_ctx, cgraph, i)) {
++                return n;
++            }
+             return ggml_cuda_try_fuse_depth_mix(cuda_ctx, cgraph, i);
+         case GGML_OP_MUL:
+         case GGML_OP_L2_NORM:
+diff --git a/ggml/src/ggml-cuda/norm.cu b/ggml/src/ggml-cuda/norm.cu
+index fcc5c4381..621467ecc 100644
+--- a/ggml/src/ggml-cuda/norm.cu
++++ b/ggml/src/ggml-cuda/norm.cu
+@@ -1317,3 +1317,221 @@ bool ggml_cuda_op_rms_norm_fused_q8_1(
+     }
+     return false;
+ }
++
++// ============================================================================
++// Phase 11B-2: Fused l2_clip + FWHT<128> (Q/K) & rms_norm<128> + FWHT<64> (V)
++// Both are 100% bit-exact to unfused l2_clip/rms_norm + fwht_cuda<128/64>.
++// ============================================================================
++template <bool has_w, bool has_f>
++static __global__ void l2_clip_fwht128_f32(
++        const float * __restrict__ x,
++        const float * __restrict__ w,
++        const float * __restrict__ f,
++        float       * __restrict__ dst,
++        const int nchannels,
++        const int nsamples,
++        const int64_t stride_row,
++        const int64_t stride_channel,
++        const int64_t stride_sample,
++        const int64_t w_stride_row,
++        const int64_t w_stride_channel,
++        const int64_t w_stride_sample,
++        const int64_t f_stride_channel,
++        const int64_t f_stride_sample,
++        const float eps,
++        const float scale,
++        const float bias,
++        const float fwht_scale) {
++    ggml_cuda_pdl_lc();
++    constexpr int warp_size = ggml_cuda_get_physical_warp_size();
++    static_assert(warp_size == 32, "l2_clip_fwht128_f32 requires warp_size == 32");
++    const int nrows = gridDim.x;
++    const int row   = blockIdx.x;
++    const int lane  = threadIdx.x;
++
++    ggml_cuda_pdl_sync();
++
++    for (int sample = blockIdx.z; sample < nsamples; sample += gridDim.z) {
++        for (int channel = blockIdx.y; channel < nchannels; channel += gridDim.y) {
++            const float * xc   = x   + sample * stride_sample   + channel * stride_channel   + row * stride_row;
++            const float * wc   = has_w ? (w + sample * w_stride_sample + channel * w_stride_channel + row * w_stride_row) : nullptr;
++            float       * dstc = dst + ((sample * nchannels + channel) * nrows + row) * 128;
++
++            float reg[4];
++            float tmp = 0.0f;
++#pragma unroll
++            for (int j = 0; j < 4; ++j) {
++                const int col = j * 32 + lane;
++                const float xi = has_w ? xc[col] * wc[col] : xc[col];
++                reg[j] = xi;
++                tmp += xi * xi;
++            }
++
++            tmp = warp_reduce_sum(tmp);
++            const float l2 = rsqrtf(fmaxf(tmp, eps * eps));
++            const float fc = has_f ? f[sample * f_stride_sample + channel * f_stride_channel] : 1.0f;
++
++#pragma unroll
++            for (int j = 0; j < 4; ++j) {
++                float yi = scale * (l2 * reg[j]) + bias;
++                if constexpr (has_f) {
++                    yi *= fc;
++                }
++                reg[j] = yi * fwht_scale;
++            }
++
++            // FWHT<128> butterfly (exact same stage order as fwht_cuda<128, float>)
++#pragma unroll
++            for (int h = 1; h < 32; h *= 2) {
++#pragma unroll
++                for (int j = 0; j < 4; ++j) {
++                    const float val  = reg[j];
++                    const float val2 = ggml_cuda_shfl_xor(val, h, 32);
++                    reg[j] = (lane & h) == 0 ? val + val2 : val2 - val;
++                }
++            }
++            {
++                const float x0 = reg[0], y0 = reg[1];
++                reg[0] = x0 + y0; reg[1] = x0 - y0;
++                const float x1 = reg[2], y1 = reg[3];
++                reg[2] = x1 + y1; reg[3] = x1 - y1;
++            }
++            {
++                const float x0 = reg[0], y0 = reg[2];
++                reg[0] = x0 + y0; reg[2] = x0 - y0;
++                const float x1 = reg[1], y1 = reg[3];
++                reg[1] = x1 + y1; reg[3] = x1 - y1;
++            }
++
++#pragma unroll
++            for (int j = 0; j < 4; ++j) {
++                dstc[j * 32 + lane] = reg[j];
++            }
++        }
++    }
++}
++
++void ggml_cuda_op_l2_clip_fwht128(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * w,
++        const ggml_tensor * l2_norm, const ggml_tensor * scale, const ggml_tensor * f, ggml_tensor * dst) {
++    GGML_ASSERT(x->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32);
++    GGML_ASSERT(x->ne[0] == 128 && ggml_is_contiguous(dst));
++
++    const int64_t ne01 = x->ne[1], ne02 = x->ne[2], ne03 = x->ne[3];
++    const int64_t s01  = x->nb[1] / sizeof(float);
++    const int64_t s02  = x->nb[2] / sizeof(float);
++    const int64_t s03  = x->nb[3] / sizeof(float);
++
++    const float * x_d = (const float *) x->data;
++    const float * w_d = w ? (const float *) w->data : nullptr;
++    const float * f_d = f ? (const float *) f->data : nullptr;
++    float       * d_d = (float *) dst->data;
++
++    const int64_t ws1 = w && w->ne[1] > 1 ? w->nb[1] / sizeof(float) : 0;
++    const int64_t ws2 = w && w->ne[2] > 1 ? w->nb[2] / sizeof(float) : 0;
++    const int64_t ws3 = w && w->ne[3] > 1 ? w->nb[3] / sizeof(float) : 0;
++    const int64_t fs2 = f && f->ne[2] > 1 ? f->nb[2] / sizeof(float) : 0;
++    const int64_t fs3 = f && f->ne[3] > 1 ? f->nb[3] / sizeof(float) : 0;
++
++    const float eps        = ggml_get_op_params_f32(l2_norm, 0);
++    const float s          = ggml_get_op_params_f32(scale,   0);
++    const float b          = ggml_get_op_params_f32(scale,   1);
++    const float fwht_scale = 1.0f / sqrtf(128.0f);
++
++    const dim3 grid(ne01, MIN(ne02, UINT16_MAX), MIN(ne03, UINT16_MAX));
++    const dim3 block(32, 1, 1);
++    const ggml_cuda_kernel_launch_params lp(grid, block, 0, ctx.stream());
++
++    if (w && f) {
++        ggml_cuda_kernel_launch(l2_clip_fwht128_f32<true, true>, lp, x_d, w_d, f_d, d_d,
++            (int) ne02, (int) ne03, s01, s02, s03, ws1, ws2, ws3, fs2, fs3, eps, s, b, fwht_scale);
++    } else if (w) {
++        ggml_cuda_kernel_launch(l2_clip_fwht128_f32<true, false>, lp, x_d, w_d, f_d, d_d,
++            (int) ne02, (int) ne03, s01, s02, s03, ws1, ws2, ws3, fs2, fs3, eps, s, b, fwht_scale);
++    } else if (f) {
++        ggml_cuda_kernel_launch(l2_clip_fwht128_f32<false, true>, lp, x_d, w_d, f_d, d_d,
++            (int) ne02, (int) ne03, s01, s02, s03, ws1, ws2, ws3, fs2, fs3, eps, s, b, fwht_scale);
++    } else {
++        ggml_cuda_kernel_launch(l2_clip_fwht128_f32<false, false>, lp, x_d, w_d, f_d, d_d,
++            (int) ne02, (int) ne03, s01, s02, s03, ws1, ws2, ws3, fs2, fs3, eps, s, b, fwht_scale);
++    }
++}
++
++static __global__ void rms_norm_fwht64_f32(
++        const float * __restrict__ x,
++        float       * __restrict__ dst,
++        const int nchannels,
++        const int nsamples,
++        const int64_t stride_row,
++        const int64_t stride_channel,
++        const int64_t stride_sample,
++        const float eps,
++        const float fwht_scale) {
++    ggml_cuda_pdl_lc();
++    constexpr int warp_size = ggml_cuda_get_physical_warp_size();
++    static_assert(warp_size == 32, "rms_norm_fwht64_f32 requires warp_size == 32");
++    const int nrows = gridDim.x;
++    const int row   = blockIdx.x;
++    const int lane  = threadIdx.x;
++
++    ggml_cuda_pdl_sync();
++
++    for (int sample = blockIdx.z; sample < nsamples; sample += gridDim.z) {
++        for (int channel = blockIdx.y; channel < nchannels; channel += gridDim.y) {
++            const float * xc   = x   + sample * stride_sample + channel * stride_channel + row * stride_row;
++            float       * dstc = dst + ((sample * nchannels + channel) * nrows + row) * 128;
++
++            // Exact same load & sum order as rms_norm_f32<float, 32, 1, true, false, false, false>
++            const float4 xs = ((const float4 *) xc)[lane];
++            float tmp = xs.x * xs.x + xs.y * xs.y + xs.z * xs.z + xs.w * xs.w;
++            tmp = warp_reduce_sum(tmp);
++            const float sc = rsqrtf(tmp / 128.0f + eps);
++
++            float r0 = (sc * xs.x) * fwht_scale;
++            float r1 = (sc * xs.y) * fwht_scale;
++            float r2 = (sc * xs.z) * fwht_scale;
++            float r3 = (sc * xs.w) * fwht_scale;
++
++            // FWHT<64> on [0..63] (lanes 0..15) and [64..127] (lanes 16..31) in exact butterfly order h=1,2,4,8,16,32
++            {
++                float a0 = r0 + r1, a1 = r0 - r1;
++                float a2 = r2 + r3, a3 = r2 - r3;
++                r0 = a0 + a2; r2 = a0 - a2;
++                r1 = a1 + a3; r3 = a1 - a3;
++            }
++#pragma unroll
++            for (int off = 1; off <= 8; off <<= 1) {
++                const bool lo = (lane & off) == 0;
++                float v0 = ggml_cuda_shfl_xor(r0, off, 32);
++                float v1 = ggml_cuda_shfl_xor(r1, off, 32);
++                float v2 = ggml_cuda_shfl_xor(r2, off, 32);
++                float v3 = ggml_cuda_shfl_xor(r3, off, 32);
++                r0 = lo ? r0 + v0 : v0 - r0;
++                r1 = lo ? r1 + v1 : v1 - r1;
++                r2 = lo ? r2 + v2 : v2 - r2;
++                r3 = lo ? r3 + v3 : v3 - r3;
++            }
++
++            ((float4 *) dstc)[lane] = make_float4(r0, r1, r2, r3);
++        }
++    }
++}
++
++void ggml_cuda_op_rms_norm_fwht64(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * rms_norm, ggml_tensor * dst) {
++    GGML_ASSERT(x->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32);
++    GGML_ASSERT(x->ne[0] == 128 && ggml_is_contiguous(dst));
++
++    const int64_t ne01 = x->ne[1], ne02 = x->ne[2], ne03 = x->ne[3];
++    const int64_t s01  = x->nb[1] / sizeof(float);
++    const int64_t s02  = x->nb[2] / sizeof(float);
++    const int64_t s03  = x->nb[3] / sizeof(float);
++
++    const float eps        = ggml_get_op_params_f32(rms_norm, 0);
++    const float fwht_scale = 1.0f / sqrtf(64.0f);
++
++    const dim3 grid(ne01, MIN(ne02, UINT16_MAX), MIN(ne03, UINT16_MAX));
++    const dim3 block(32, 1, 1);
++    const ggml_cuda_kernel_launch_params lp(grid, block, 0, ctx.stream());
++    ggml_cuda_kernel_launch(rms_norm_fwht64_f32, lp,
++        (const float *) x->data, (float *) dst->data,
++        (int) ne02, (int) ne03, s01, s02, s03, eps, fwht_scale);
++}
+diff --git a/ggml/src/ggml-cuda/norm.cuh b/ggml/src/ggml-cuda/norm.cuh
+index fcf829f39..0b592d9fd 100644
+--- a/ggml/src/ggml-cuda/norm.cuh
++++ b/ggml/src/ggml-cuda/norm.cuh
+@@ -30,3 +30,8 @@ void ggml_cuda_op_l2_clip(ggml_backend_cuda_context & ctx, const ggml_tensor * x
+ bool ggml_cuda_op_rms_norm_fused_q8_1(
+         ggml_backend_cuda_context & ctx, ggml_tensor * dst, ggml_tensor * mul_tensor,
+         void * vy, int cache_kind, int ds_layout);
++
++// Phase 11B-2: Fused l2_clip + FWHT<128> and rms_norm<128> + FWHT<64> (100% bit-exact, -144 dispatches/step)
++void ggml_cuda_op_l2_clip_fwht128(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * w,
++        const ggml_tensor * l2_norm, const ggml_tensor * scale, const ggml_tensor * f, ggml_tensor * dst);
++void ggml_cuda_op_rms_norm_fwht64(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * rms_norm, ggml_tensor * dst);
+-- 
+2.43.0
+

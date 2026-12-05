@@ -1,0 +1,177 @@
+From b0734ebcb4bc4713b4bcbea8b390f6d2e53b2e3f Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Fri, 4 Dec 2026 21:36:42 -0500
+Subject: [PATCH] v11(11b1+11b2): strict-FMA bit-exact l2_clip+FWHT128 and
+ device-coherent loop_ctrl_fused
+
+---
+ ggml/src/ggml-cuda/fusion.cu   | 12 ++++++------
+ ggml/src/ggml-cuda/inkling2.cu | 26 +++++++++++++++-----------
+ ggml/src/ggml-cuda/norm.cu     | 29 ++++++++++++++++-------------
+ 3 files changed, 37 insertions(+), 30 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 3760cca09..7445fb465 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -1421,12 +1421,12 @@ static int ggml_cuda_try_fuse_l2_clip(ggml_backend_cuda_context * cuda_ctx, ggml
+             continue;
+         }
+ 
+-        static const bool fwht_fuse_disabled = []() {
++        static const int fwht_fuse_mode = []() {
+             const char * e = getenv("GGML_CUDA_FWHT_FUSE_DISABLE");
+-            return e != nullptr && e[0] != '\0' && atoi(e) != 0;
++            return (e != nullptr && e[0] != '\0') ? atoi(e) : 0;
+         }();
+         // Phase 11B-2: Check if immediately followed by RESHAPE -> MUL_MAT(FWHT<128>)
+-        if (!fwht_fuse_disabled && x->ne[0] == 128 &&
++        if ((fwht_fuse_mode != 1 && fwht_fuse_mode != 2) && x->ne[0] == 128 &&
+             ggml_cuda_info().devices[cuda_ctx->device].warp_size == 32 &&
+             i + n + 2 <= cgraph->n_nodes) {
+             const ggml_tensor * rsh  = cgraph->nodes[i + n];
+@@ -1460,11 +1460,11 @@ static int ggml_cuda_try_fuse_l2_clip(ggml_backend_cuda_context * cuda_ctx, ggml
+ }
+ 
+ static int ggml_cuda_try_fuse_rms_norm_fwht64(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
+-    static const bool fwht_fuse_disabled = []() {
++    static const int fwht_fuse_mode = []() {
+         const char * e = getenv("GGML_CUDA_FWHT_FUSE_DISABLE");
+-        return e != nullptr && e[0] != '\0' && atoi(e) != 0;
++        return (e != nullptr && e[0] != '\0') ? atoi(e) : 0;
+     }();
+-    if (fwht_fuse_disabled || ggml_cuda_info().devices[cuda_ctx->device].warp_size != 32 || i + 3 > cgraph->n_nodes) {
++    if ((fwht_fuse_mode == 1 || fwht_fuse_mode == 3) || ggml_cuda_info().devices[cuda_ctx->device].warp_size != 32 || i + 3 > cgraph->n_nodes) {
+         return 0;
+     }
+     const ggml_tensor * rms  = cgraph->nodes[i];
+diff --git a/ggml/src/ggml-cuda/inkling2.cu b/ggml/src/ggml-cuda/inkling2.cu
+index a58f817aa..3247a0f16 100644
+--- a/ggml/src/ggml-cuda/inkling2.cu
++++ b/ggml/src/ggml-cuda/inkling2.cu
+@@ -629,14 +629,14 @@ static bool loop_ctrl_fuse_disabled() {
+ 
+ template <int block_size, int VEC_D, int VEC_U, int T_VAL>
+ static __global__ __launch_bounds__(block_size, 2) void loop_ctrl_fused_f32(
+-        const float * __restrict__ cur,
+-        const float * __restrict__ msg,
+-        const float * __restrict__ w_down,
+-        const float * __restrict__ w_gain,
+-        const float * __restrict__ w_forget,
+-        float       * __restrict__ gate,
+-        float       * __restrict__ dst,
+-        int         * __restrict__ barrier,
++        const float * cur,
++        const float * msg,
++        const float * w_down,
++        const float * w_gain,
++        const float * w_forget,
++        float       * gate,
++        float       * dst,
++        int         * barrier,
+         const int n,
+         const int rank,
+         const int64_t cur_s1,
+@@ -711,25 +711,29 @@ static __global__ __launch_bounds__(block_size, 2) void loop_ctrl_fused_f32(
+                 dc += s_acc[ww][4 * tid + 2];
+                 dm += s_acc[ww][4 * tid + 3];
+             }
+-            gate[tid * gate_s1 + bid] = rsqrtf(sc / n + eps) * dc + rsqrtf(sm / n + eps) * dm;
++            const float gv = rsqrtf(sc / n + eps) * dc + rsqrtf(sm / n + eps) * dm;
++            __scoped_atomic_store_n((uint32_t *) &gate[tid * gate_s1 + bid], __float_as_uint(gv), __ATOMIC_RELAXED, __MEMORY_SCOPE_DEVICE);
+         }
+     }
+ 
+     __syncthreads();
+     if (tid == 0) {
+         if (bid < rank) {
++            __threadfence();
+             __scoped_atomic_fetch_add(&barrier[0], 1, __ATOMIC_RELEASE, __MEMORY_SCOPE_DEVICE);
+         }
+         while (__scoped_atomic_load_n(&barrier[0], __ATOMIC_ACQUIRE, __MEMORY_SCOPE_DEVICE) < rank) {
+         }
++        __threadfence();
+     }
+     __syncthreads();
+ 
+-    // Load full gate[T_VAL][rank] into LDS once per block
++    // Load full gate[T_VAL][rank] into LDS once per block (device-scope load avoids stale CU L0/L1 cache)
+     for (int idx = tid; idx < T_VAL * rank; idx += block_size) {
+         const int t = idx / rank;
+         const int r = idx % rank;
+-        s_gate[t][r] = gate[t * gate_s1 + r];
++        const uint32_t bits = __scoped_atomic_load_n((const uint32_t *) &gate[t * gate_s1 + r], __ATOMIC_RELAXED, __MEMORY_SCOPE_DEVICE);
++        s_gate[t][r] = __uint_as_float(bits);
+     }
+     __syncthreads();
+ 
+diff --git a/ggml/src/ggml-cuda/norm.cu b/ggml/src/ggml-cuda/norm.cu
+index 621467ecc..0fd341943 100644
+--- a/ggml/src/ggml-cuda/norm.cu
++++ b/ggml/src/ggml-cuda/norm.cu
+@@ -1324,10 +1324,10 @@ bool ggml_cuda_op_rms_norm_fused_q8_1(
+ // ============================================================================
+ template <bool has_w, bool has_f>
+ static __global__ void l2_clip_fwht128_f32(
+-        const float * __restrict__ x,
+-        const float * __restrict__ w,
+-        const float * __restrict__ f,
+-        float       * __restrict__ dst,
++        const float * x,
++        const float * w,
++        const float * f,
++        float       * dst,
+         const int nchannels,
+         const int nsamples,
+         const int64_t stride_row,
+@@ -1358,14 +1358,17 @@ static __global__ void l2_clip_fwht128_f32(
+             float       * dstc = dst + ((sample * nchannels + channel) * nrows + row) * 128;
+ 
+             float reg[4];
+-            float tmp = 0.0f;
+ #pragma unroll
+             for (int j = 0; j < 4; ++j) {
+                 const int col = j * 32 + lane;
+-                const float xi = has_w ? xc[col] * wc[col] : xc[col];
+-                reg[j] = xi;
+-                tmp += xi * xi;
++                reg[j] = has_w ? __fmul_rn(xc[col], wc[col]) : xc[col];
+             }
++            // Strict sequential FMA order matching l2_clip_f32<32> loop bit-for-bit
++            float tmp = 0.0f;
++            tmp = fmaf(reg[0], reg[0], tmp);
++            tmp = fmaf(reg[1], reg[1], tmp);
++            tmp = fmaf(reg[2], reg[2], tmp);
++            tmp = fmaf(reg[3], reg[3], tmp);
+ 
+             tmp = warp_reduce_sum(tmp);
+             const float l2 = rsqrtf(fmaxf(tmp, eps * eps));
+@@ -1373,11 +1376,11 @@ static __global__ void l2_clip_fwht128_f32(
+ 
+ #pragma unroll
+             for (int j = 0; j < 4; ++j) {
+-                float yi = scale * (l2 * reg[j]) + bias;
++                float yi = fmaf(scale, __fmul_rn(l2, reg[j]), bias);
+                 if constexpr (has_f) {
+-                    yi *= fc;
++                    yi = __fmul_rn(yi, fc);
+                 }
+-                reg[j] = yi * fwht_scale;
++                reg[j] = __fmul_rn(yi, fwht_scale);
+             }
+ 
+             // FWHT<128> butterfly (exact same stage order as fwht_cuda<128, float>)
+@@ -1457,8 +1460,8 @@ void ggml_cuda_op_l2_clip_fwht128(ggml_backend_cuda_context & ctx, const ggml_te
+ }
+ 
+ static __global__ void rms_norm_fwht64_f32(
+-        const float * __restrict__ x,
+-        float       * __restrict__ dst,
++        const float * x,
++        float       * dst,
+         const int nchannels,
+         const int nsamples,
+         const int64_t stride_row,
+-- 
+2.43.0
+

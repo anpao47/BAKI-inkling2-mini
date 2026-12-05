@@ -1,0 +1,631 @@
+From 176a0293adc954a94607e0c39af78d7b3dff70f7 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Fri, 4 Dec 2026 19:45:03 -0500
+Subject: [PATCH] v11(11a1): intra-pass Q8_1 activation quantization cache for
+ MMQ-few/MMVQ/MMQ (bit-exact)
+
+---
+ ggml/src/ggml-cuda/fusion.cu    | 267 ++++++++++++++++++++++++++++++++
+ ggml/src/ggml-cuda/fusion.cuh   |  38 +++++
+ ggml/src/ggml-cuda/ggml-cuda.cu |  14 ++
+ ggml/src/ggml-cuda/mmq-few.cu   |  45 ++++--
+ ggml/src/ggml-cuda/mmq.cu       |  33 +++-
+ ggml/src/ggml-cuda/mmvq.cu      |  35 ++++-
+ 6 files changed, 407 insertions(+), 25 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 3f39e8de0..2af47a141 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -1582,6 +1582,273 @@ static bool pad_k16_disabled() {
+ }
+ } // namespace
+ 
++namespace {
++
++bool q8_cache_disabled() {
++    static const bool disabled = []() {
++        const char * e = getenv("GGML_CUDA_Q8_CACHE_DISABLE");
++        return e != nullptr && e[0] != '\0' && atoi(e) != 0;
++    }();
++    return disabled;
++}
++
++void q8_tensor_span(const ggml_tensor * t, uintptr_t & lo, uintptr_t & hi) {
++    lo = (uintptr_t) t->data;
++    size_t span = ggml_nbytes(t);
++    for (int d = 0; d < GGML_MAX_DIMS; ++d) {
++        if (t->ne[d] > 1) {
++            const size_t ext = (size_t) (t->ne[d] - 1) * t->nb[d] + t->nb[0];
++            if (ext > span) {
++                span = ext;
++            }
++        }
++    }
++    if (t->view_src == nullptr && t->buffer != nullptr) {
++        const size_t alloc_sz = ggml_backend_buft_get_alloc_size(t->buffer->buft, const_cast<ggml_tensor *>(t));
++        if (alloc_sz > span) {
++            span = alloc_sz;
++        }
++    }
++    hi = lo + span;
++}
++
++bool q8_spans_overlap(uintptr_t a_lo, uintptr_t a_hi, uintptr_t b_lo, uintptr_t b_hi) {
++    return a_lo < b_hi && b_lo < a_hi;
++}
++
++bool q8_is_noop_node(const ggml_tensor * node) {
++    switch (node->op) {
++        case GGML_OP_NONE:
++        case GGML_OP_RESHAPE:
++        case GGML_OP_VIEW:
++        case GGML_OP_PERMUTE:
++        case GGML_OP_TRANSPOSE:
++            return true;
++        default:
++            return false;
++    }
++}
++
++struct q8_cache_plan_group {
++    const void * src_data;
++    int          first_use;
++    int          last_use;
++    uintptr_t    lo;
++    uintptr_t    hi;
++};
++
++struct q8_cache_entry {
++    ggml_cuda_q8_cache_key key;
++    void *                 ptr;
++    size_t                 nbytes;
++    size_t                 actual_size;
++    uintptr_t              lo;
++    uintptr_t              hi;
++    int                    last_use;
++};
++
++struct q8_cache_state {
++    bool                             active = false;
++    ggml_backend_cuda_context *      owner  = nullptr;
++    int                              curr_node = -1;
++    std::vector<q8_cache_plan_group> plan;
++    std::vector<q8_cache_entry>      entries;
++};
++
++q8_cache_state g_q8_cache;
++
++} // namespace
++
++void ggml_cuda_q8_cache_flush_active(ggml_backend_cuda_context * cuda_ctx) {
++    if (g_q8_cache.entries.empty()) {
++        return;
++    }
++    ggml_backend_cuda_context * ctx = cuda_ctx != nullptr ? cuda_ctx : g_q8_cache.owner;
++    if (ctx != nullptr) {
++        ggml_cuda_pool & pool = ctx->pool();
++        for (const auto & e : g_q8_cache.entries) {
++            if (e.ptr != nullptr) {
++                pool.free(e.ptr, e.actual_size);
++            }
++        }
++    }
++    g_q8_cache.entries.clear();
++}
++
++void ggml_cuda_q8_cache_clear(ggml_backend_cuda_context * cuda_ctx) {
++    ggml_cuda_q8_cache_flush_active(cuda_ctx);
++    g_q8_cache.plan.clear();
++    g_q8_cache.active = false;
++    g_q8_cache.owner = nullptr;
++    g_q8_cache.curr_node = -1;
++}
++
++void ggml_cuda_q8_cache_prepare(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph) {
++    ggml_cuda_q8_cache_clear(cuda_ctx);
++    if (q8_cache_disabled() || cuda_ctx == nullptr || cgraph == nullptr || cgraph->n_nodes < 2) {
++        return;
++    }
++
++    struct open_group {
++        const void * src_data;
++        int          first_use;
++        int          last_use;
++        int          use_count;
++        uintptr_t    lo;
++        uintptr_t    hi;
++    };
++
++    std::vector<open_group> open;
++    open.reserve(16);
++    g_q8_cache.plan.reserve(256);
++
++    auto close_at = [&](size_t idx) {
++        if (open[idx].use_count >= 2) {
++            g_q8_cache.plan.push_back({open[idx].src_data, open[idx].first_use, open[idx].last_use, open[idx].lo, open[idx].hi});
++        }
++        open[idx] = open.back();
++        open.pop_back();
++    };
++
++    for (int i = 0; i < cgraph->n_nodes; ++i) {
++        const ggml_tensor * node = cgraph->nodes[i];
++        if (node == nullptr || q8_is_noop_node(node) || (node->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
++            continue;
++        }
++
++        if ((node->op == GGML_OP_MUL_MAT || node->op == GGML_OP_MUL_MAT_ID) &&
++            node->src[1] != nullptr && node->src[1]->data != nullptr &&
++            (node->src[1]->type == GGML_TYPE_F32 || node->src[1]->type == GGML_TYPE_BF16)) {
++            const ggml_tensor * src1 = node->src[1];
++            uintptr_t s_lo = 0, s_hi = 0;
++            q8_tensor_span(src1, s_lo, s_hi);
++            bool found = false;
++            for (auto & g : open) {
++                if (g.src_data == src1->data) {
++                    g.last_use = i;
++                    g.use_count += 1;
++                    if (s_lo < g.lo) g.lo = s_lo;
++                    if (s_hi > g.hi) g.hi = s_hi;
++                    found = true;
++                    break;
++                }
++            }
++            if (!found) {
++                open.push_back({src1->data, i, i, 1, s_lo, s_hi});
++            }
++        }
++
++        if (!open.empty() && node->data != nullptr) {
++            uintptr_t w_lo = 0, w_hi = 0;
++            q8_tensor_span(node, w_lo, w_hi);
++            uintptr_t vs_lo = 0, vs_hi = 0;
++            const bool has_vs = (node->view_src != nullptr && node->view_src->data != nullptr);
++            if (has_vs) {
++                q8_tensor_span(node->view_src, vs_lo, vs_hi);
++            }
++            for (size_t k = 0; k < open.size(); ) {
++                const bool ov = q8_spans_overlap(open[k].lo, open[k].hi, w_lo, w_hi) ||
++                                (has_vs && q8_spans_overlap(open[k].lo, open[k].hi, vs_lo, vs_hi));
++                if (ov) {
++                    close_at(k);
++                } else {
++                    ++k;
++                }
++            }
++        }
++    }
++
++    while (!open.empty()) {
++        close_at(open.size() - 1);
++    }
++
++    g_q8_cache.owner = cuda_ctx;
++    g_q8_cache.curr_node = -1;
++    g_q8_cache.active = !g_q8_cache.plan.empty();
++}
++
++void ggml_cuda_q8_cache_set_node(int node_idx) {
++    g_q8_cache.curr_node = node_idx;
++}
++
++void ggml_cuda_q8_cache_after_node(ggml_backend_cuda_context * cuda_ctx, const ggml_cgraph * cgraph, int first_idx, int last_idx) {
++    if (!g_q8_cache.active || g_q8_cache.entries.empty()) {
++        return;
++    }
++    ggml_cuda_pool & pool = cuda_ctx->pool();
++    for (size_t k = 0; k < g_q8_cache.entries.size(); ) {
++        auto & e = g_q8_cache.entries[k];
++        bool evict = (e.last_use <= last_idx);
++        if (!evict && cgraph != nullptr) {
++            for (int idx = first_idx; idx <= last_idx && idx < cgraph->n_nodes; ++idx) {
++                const ggml_tensor * node = cgraph->nodes[idx];
++                if (node == nullptr || q8_is_noop_node(node) || (node->flags & GGML_TENSOR_FLAG_COMPUTE) == 0 || node->data == nullptr) {
++                    continue;
++                }
++                uintptr_t w_lo = 0, w_hi = 0;
++                q8_tensor_span(node, w_lo, w_hi);
++                if (q8_spans_overlap(e.lo, e.hi, w_lo, w_hi)) {
++                    evict = true;
++                    break;
++                }
++                if (node->view_src != nullptr && node->view_src->data != nullptr) {
++                    uintptr_t vs_lo = 0, vs_hi = 0;
++                    q8_tensor_span(node->view_src, vs_lo, vs_hi);
++                    if (q8_spans_overlap(e.lo, e.hi, vs_lo, vs_hi)) {
++                        evict = true;
++                        break;
++                    }
++                }
++            }
++        }
++        if (evict) {
++            if (e.ptr != nullptr) {
++                pool.free(e.ptr, e.actual_size);
++            }
++            g_q8_cache.entries[k] = g_q8_cache.entries.back();
++            g_q8_cache.entries.pop_back();
++        } else {
++            ++k;
++        }
++    }
++}
++
++void * ggml_cuda_q8_cache_acquire(ggml_backend_cuda_context & ctx, const ggml_tensor * src1,
++                                  const ggml_cuda_q8_cache_key & key, size_t nbytes_needed, size_t nbytes_alloc, bool & hit) {
++    hit = false;
++    if (!g_q8_cache.active || g_q8_cache.owner != &ctx || src1 == nullptr || src1->data == nullptr || g_q8_cache.curr_node < 0) {
++        return nullptr;
++    }
++
++    for (const auto & e : g_q8_cache.entries) {
++        if (e.key == key && e.nbytes >= nbytes_needed) {
++            hit = true;
++            return e.ptr;
++        }
++    }
++
++    const int curr = g_q8_cache.curr_node;
++    int last_use = -1;
++    uintptr_t g_lo = 0, g_hi = 0;
++    for (const auto & g : g_q8_cache.plan) {
++        if (g.src_data == src1->data && g.first_use <= curr && curr < g.last_use) {
++            last_use = g.last_use;
++            g_lo = g.lo;
++            g_hi = g.hi;
++            break;
++        }
++    }
++    if (last_use <= curr) {
++        return nullptr;
++    }
++
++    const size_t req = nbytes_alloc >= nbytes_needed ? nbytes_alloc : nbytes_needed;
++    size_t actual_size = 0;
++    void * ptr = ctx.pool().alloc(req, &actual_size);
++    g_q8_cache.entries.push_back({key, ptr, req, actual_size, g_lo, g_hi, last_use});
++    return ptr;
++}
++
+ void ggml_cuda_pad_k16_clear() {
+     g_pad_k16.clear();
+ }
+diff --git a/ggml/src/ggml-cuda/fusion.cuh b/ggml/src/ggml-cuda/fusion.cuh
+index 70e36d4f8..f55b96789 100644
+--- a/ggml/src/ggml-cuda/fusion.cuh
++++ b/ggml/src/ggml-cuda/fusion.cuh
+@@ -20,3 +20,41 @@ bool ggml_cuda_pad_k16_handle(ggml_backend_cuda_context * cuda_ctx, ggml_tensor
+ void ggml_cuda_pad_k16_clear();
+ bool ggml_cuda_planar_depth_mix_handle_cont(ggml_backend_cuda_context * cuda_ctx, ggml_tensor * node);
+ bool ggml_cuda_planar_depth_mix_remap_node(const ggml_tensor * node, ggml_tensor & node_out, ggml_tensor (&src_out)[GGML_MAX_SRC]);
++
++// Phase 11A-1: Intra-pass Q8_1 activation quantization cache (bit-exact, HIP-graph safe)
++enum ggml_cuda_q8_cache_kind : int {
++    GGML_CUDA_Q8_CACHE_MMQ_FEW_WMMA = 0,
++    GGML_CUDA_Q8_CACHE_MMQ_FEW      = 1,
++    GGML_CUDA_Q8_CACHE_MMVQ         = 2,
++    GGML_CUDA_Q8_CACHE_MMQ          = 3,
++};
++
++struct ggml_cuda_q8_cache_key {
++    const void * src_data;
++    ggml_type    src_type;
++    int          kind;
++    int          ds_layout;
++    int64_t      ne0;
++    int64_t      ne1;
++    int64_t      ne2;
++    int64_t      ne3;
++    size_t       nb1;
++    size_t       nb2;
++    size_t       nb3;
++    int64_t      ne0_padded;
++
++    bool operator==(const ggml_cuda_q8_cache_key & o) const {
++        return src_data == o.src_data && src_type == o.src_type && kind == o.kind &&
++               ds_layout == o.ds_layout && ne0 == o.ne0 && ne1 == o.ne1 &&
++               ne2 == o.ne2 && ne3 == o.ne3 && nb1 == o.nb1 && nb2 == o.nb2 &&
++               nb3 == o.nb3 && ne0_padded == o.ne0_padded;
++    }
++};
++
++void   ggml_cuda_q8_cache_prepare(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph);
++void   ggml_cuda_q8_cache_set_node(int node_idx);
++void   ggml_cuda_q8_cache_after_node(ggml_backend_cuda_context * cuda_ctx, const ggml_cgraph * cgraph, int first_idx, int last_idx);
++void   ggml_cuda_q8_cache_flush_active(ggml_backend_cuda_context * cuda_ctx);
++void   ggml_cuda_q8_cache_clear(ggml_backend_cuda_context * cuda_ctx);
++void * ggml_cuda_q8_cache_acquire(ggml_backend_cuda_context & ctx, const ggml_tensor * src1,
++                                  const ggml_cuda_q8_cache_key & key, size_t nbytes_needed, size_t nbytes_alloc, bool & hit);
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index c9c079b88..4a57c4919 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -3392,6 +3392,11 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+                 ggml_cuda_planar_depth_mix_clear();
+                 ggml_cuda_pad_k16_clear();
+             }
++            if (stream_ctx.concurrent_events.empty()) {
++                ggml_cuda_q8_cache_prepare(cuda_ctx, cgraph);
++            } else {
++                ggml_cuda_q8_cache_clear(cuda_ctx);
++            }
+ 
+             for (int i = 0; i < cgraph->n_nodes; i++) {
+                 ggml_tensor * node = cgraph->nodes[i];
+@@ -3399,6 +3404,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+                 // fused nodes are skipped together, so a cut never splits a fusion
+                 // a concurrent region must join before its capture can end
+                 if (use_cuda_graph && chunk_size > 0 && i >= chunk_end && !is_concurrent_event_active) {
++                    ggml_cuda_q8_cache_flush_active(cuda_ctx);
+                     ggml_cuda_graph_launch_chunk(cuda_ctx, graph, n_chunks++);
+                     CUDA_CHECK(cudaStreamBeginCapture(cuda_ctx->stream(), cudaStreamCaptureModeRelaxed));
+                     chunk_end = i + chunk_size;
+@@ -3444,7 +3450,10 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+                     continue;
+                 }
+ 
++                ggml_cuda_q8_cache_set_node(i);
++
+                 if (!ggml_cuda_fusion_disabled() && ggml_cuda_planar_depth_mix_handle_cont(cuda_ctx, node)) {
++                    ggml_cuda_q8_cache_after_node(cuda_ctx, cgraph, i, i);
+                     if (!is_concurrent_event_active) {
+                         try_launch_concurrent_event(node);
+                     }
+@@ -3452,6 +3461,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+                 }
+ 
+                 if (!ggml_cuda_fusion_disabled() && ggml_cuda_pad_k16_handle(cuda_ctx, node)) {
++                    ggml_cuda_q8_cache_after_node(cuda_ctx, cgraph, i, i);
+                     if (!is_concurrent_event_active) {
+                         try_launch_concurrent_event(node);
+                     }
+@@ -3467,6 +3477,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+                             nodes_to_skip + 1, ggml_op_name(node->op), node->name,
+                             ggml_op_name(cgraph->nodes[last_fused]->op), cgraph->nodes[last_fused]->name);
+ #endif
++                    ggml_cuda_q8_cache_after_node(cuda_ctx, cgraph, i, i + nodes_to_skip);
+                     i += nodes_to_skip;
+                     continue;
+                 }
+@@ -3496,12 +3507,15 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+                 }
+                 GGML_ASSERT(ok);
+ 
++                ggml_cuda_q8_cache_after_node(cuda_ctx, cgraph, i, i);
++
+                 if (!is_concurrent_event_active) {
+                     try_launch_concurrent_event(node);
+                }
+             }
+             ggml_cuda_planar_depth_mix_clear();
+             ggml_cuda_pad_k16_clear();
++            ggml_cuda_q8_cache_clear(cuda_ctx);
+         }
+ 
+ #ifdef USE_CUDA_GRAPH
+diff --git a/ggml/src/ggml-cuda/mmq-few.cu b/ggml/src/ggml-cuda/mmq-few.cu
+index 94aa31b9f..810e166ee 100644
+--- a/ggml/src/ggml-cuda/mmq-few.cu
++++ b/ggml/src/ggml-cuda/mmq-few.cu
+@@ -1,4 +1,5 @@
+ #include "mmq-few.cuh"
++#include "fusion.cuh"
+ #include "cp-async.cuh"
+ #include "mma.cuh"
+ #include "mmvq.cuh"
+@@ -1585,6 +1586,7 @@ static void ggml_cuda_mul_mat_q_few_wmma(ggml_backend_cuda_context & ctx, const
+ 
+     ggml_cuda_pool_alloc<int>  pairs(ctx.pool());
+     ggml_cuda_pool_alloc<int4> src1_q(ctx.pool());
++    int4 *  src1_q_ptr = nullptr;
+     int     npairs_max = 0;
+     int64_t ncols      = ne11;
+     if (ids) {
+@@ -1602,44 +1604,61 @@ static void ggml_cuda_mul_mat_q_few_wmma(ggml_backend_cuda_context & ctx, const
+ 
+         pairs.alloc(int64_t(npairs_max)*MMQ_FEW_WMMA_PAIR_INTS);
+         src1_q.alloc(int64_t(npairs_max)*nunits*MMQ_FEW_WMMA_Q8_1_INT4);
+-        quantize_mmq_few_wmma_id_q8_1_cuda(src1->data, src1->type, (const int32_t *) ids->data, src1_q.get(), pairs.get(), mmq_few_ds_layout(src0->type),
++        src1_q_ptr = src1_q.get();
++        quantize_mmq_few_wmma_id_q8_1_cuda(src1->data, src1->type, (const int32_t *) ids->data, src1_q_ptr, pairs.get(), mmq_few_ds_layout(src0->type),
+             ne00, nb11/nb10, nb12/nb10, ne11, ne02, n_expert_used, n_tokens, ids->nb[1]/sizeof(int32_t), npairs_max, stream);
+     } else {
+         GGML_ASSERT(ne11 <= MMQ_FEW_WMMA_NCOLS);
+         GGML_ASSERT(ne12 % ne02 == 0 && ne13 % ne03 == 0);
+ 
+-        src1_q.alloc(int64_t(ne12)*ne13*nunits*MMQ_FEW_WMMA_Q8_1_INT4);
+-        quantize_mmq_few_wmma_q8_1_cuda(src1->data, src1->type, src1_q.get(), mmq_few_ds_layout(src0->type), ne10, nb11/nb10, nb12/nb10, nb13/nb10,
+-            ne11, ne12, ne13, stream);
++        const size_t n_int4 = size_t(ne12)*ne13*nunits*MMQ_FEW_WMMA_Q8_1_INT4;
++        const size_t nbytes = n_int4 * sizeof(int4);
++        const mmq_q8_1_ds_layout ds_layout = mmq_few_ds_layout(src0->type);
++        const ggml_cuda_q8_cache_key key = {
++            src1->data, src1->type, GGML_CUDA_Q8_CACHE_MMQ_FEW_WMMA, (int) ds_layout,
++            ne10, ne11, ne12, ne13, nb11, nb12, nb13, 0
++        };
++        bool cache_hit = false;
++        void * cached = ggml_cuda_q8_cache_acquire(ctx, src1, key, nbytes, nbytes, cache_hit);
++        if (cached != nullptr) {
++            src1_q_ptr = (int4 *) cached;
++        } else {
++            src1_q.alloc(n_int4);
++            src1_q_ptr = src1_q.get();
++        }
++        if (!cache_hit) {
++            quantize_mmq_few_wmma_q8_1_cuda(src1->data, src1->type, src1_q_ptr, ds_layout, ne10, nb11/nb10, nb12/nb10, nb13/nb10,
++                ne11, ne12, ne13, stream);
++        }
+     }
+ 
+     switch (src0->type) {
+         case GGML_TYPE_Q4_K:
+-            launch_mul_mat_q_few_wmma_switch_ncols<GGML_TYPE_Q4_K>(src0, src1, dst, src1_q.get(), pairs.get(), npairs_max, ncols, stream);
++            launch_mul_mat_q_few_wmma_switch_ncols<GGML_TYPE_Q4_K>(src0, src1, dst, src1_q_ptr, pairs.get(), npairs_max, ncols, stream);
+             break;
+         case GGML_TYPE_Q5_K:
+-            launch_mul_mat_q_few_wmma_switch_ncols<GGML_TYPE_Q5_K>(src0, src1, dst, src1_q.get(), pairs.get(), npairs_max, ncols, stream);
++            launch_mul_mat_q_few_wmma_switch_ncols<GGML_TYPE_Q5_K>(src0, src1, dst, src1_q_ptr, pairs.get(), npairs_max, ncols, stream);
+             break;
+         case GGML_TYPE_Q6_K:
+-            launch_mul_mat_q_few_wmma_switch_ncols<GGML_TYPE_Q6_K>(src0, src1, dst, src1_q.get(), pairs.get(), npairs_max, ncols, stream);
++            launch_mul_mat_q_few_wmma_switch_ncols<GGML_TYPE_Q6_K>(src0, src1, dst, src1_q_ptr, pairs.get(), npairs_max, ncols, stream);
+             break;
+         case GGML_TYPE_IQ4_NL:
+-            launch_mul_mat_q_few_wmma_switch_ncols<GGML_TYPE_IQ4_NL>(src0, src1, dst, src1_q.get(), pairs.get(), npairs_max, ncols, stream);
++            launch_mul_mat_q_few_wmma_switch_ncols<GGML_TYPE_IQ4_NL>(src0, src1, dst, src1_q_ptr, pairs.get(), npairs_max, ncols, stream);
+             break;
+         case GGML_TYPE_IQ3_S:
+-            launch_mul_mat_q_few_wmma_switch_ncols<GGML_TYPE_IQ3_S>(src0, src1, dst, src1_q.get(), pairs.get(), npairs_max, ncols, stream);
++            launch_mul_mat_q_few_wmma_switch_ncols<GGML_TYPE_IQ3_S>(src0, src1, dst, src1_q_ptr, pairs.get(), npairs_max, ncols, stream);
+             break;
+         case GGML_TYPE_IQ3_XXS:
+-            launch_mul_mat_q_few_wmma_switch_ncols<GGML_TYPE_IQ3_XXS>(src0, src1, dst, src1_q.get(), pairs.get(), npairs_max, ncols, stream);
++            launch_mul_mat_q_few_wmma_switch_ncols<GGML_TYPE_IQ3_XXS>(src0, src1, dst, src1_q_ptr, pairs.get(), npairs_max, ncols, stream);
+             break;
+         case GGML_TYPE_IQ2_XXS:
+-            launch_mul_mat_q_few_wmma_switch_ncols<GGML_TYPE_IQ2_XXS>(src0, src1, dst, src1_q.get(), pairs.get(), npairs_max, ncols, stream);
++            launch_mul_mat_q_few_wmma_switch_ncols<GGML_TYPE_IQ2_XXS>(src0, src1, dst, src1_q_ptr, pairs.get(), npairs_max, ncols, stream);
+             break;
+         case GGML_TYPE_IQ2_XS:
+-            launch_mul_mat_q_few_wmma_switch_ncols<GGML_TYPE_IQ2_XS>(src0, src1, dst, src1_q.get(), pairs.get(), npairs_max, ncols, stream);
++            launch_mul_mat_q_few_wmma_switch_ncols<GGML_TYPE_IQ2_XS>(src0, src1, dst, src1_q_ptr, pairs.get(), npairs_max, ncols, stream);
+             break;
+         case GGML_TYPE_IQ2_S:
+-            launch_mul_mat_q_few_wmma_switch_ncols<GGML_TYPE_IQ2_S>(src0, src1, dst, src1_q.get(), pairs.get(), npairs_max, ncols, stream);
++            launch_mul_mat_q_few_wmma_switch_ncols<GGML_TYPE_IQ2_S>(src0, src1, dst, src1_q_ptr, pairs.get(), npairs_max, ncols, stream);
+             break;
+         default:
+             GGML_ABORT("unsupported type for few-row MMQ with WMMA");
+diff --git a/ggml/src/ggml-cuda/mmq.cu b/ggml/src/ggml-cuda/mmq.cu
+index ecdeb3466..832126f76 100644
+--- a/ggml/src/ggml-cuda/mmq.cu
++++ b/ggml/src/ggml-cuda/mmq.cu
+@@ -1,5 +1,6 @@
+ #include "common.cuh"
+ #include "mmq.cuh"
++#include "fusion.cuh"
+ #include "quantize.cuh"
+ #include "mmid.cuh"
+ 
+@@ -268,8 +269,10 @@ void ggml_cuda_mul_mat_q(
+     if (!ids) {
+         const int ntj = (ne1 + J_best - 1) / J_best;
+ 
+-        const size_t nbytes_src1_q8_1 = ne13*ne12 * ne11*ne10_padded * y_block_size/y_values_per_block + src1_q8_1_padding;
+-        ggml_cuda_pool_alloc<char> src1_q8_1(ctx.pool(), nbytes_src1_q8_1);
++        const size_t nbytes_base      = size_t(ne13)*ne12 * ne11*ne10_padded * y_block_size/y_values_per_block;
++        const size_t nbytes_src1_q8_1 = nbytes_base + src1_q8_1_padding;
++        ggml_cuda_pool_alloc<char> src1_q8_1(ctx.pool());
++        char * src1_q8_1_ptr = nullptr;
+         ggml_cuda_pool_alloc<float> src1_scale(ctx.pool());
+         if (src0->type == GGML_TYPE_NVFP4 && use_native_fp4) {
+             src1_scale.alloc(ne13*ne12*ne11 + J_best-1); // Needs to be padded for unconditional memory access.
+@@ -280,15 +283,33 @@ void ggml_cuda_mul_mat_q(
+             const int64_t s12 = src1->nb[2] / ts_src1;
+             const int64_t s13 = src1->nb[3] / ts_src1;
+             if (use_native_fp4) {
++                src1_q8_1.alloc(nbytes_src1_q8_1);
++                src1_q8_1_ptr = src1_q8_1.get();
+                 static constexpr size_t align_float8 = 32;
+                 const bool use_aligned_float8 = ggml_cuda_is_aligned(src1, align_float8);
+                 static_assert(sizeof(block_fp4_mmq) == 4 * sizeof(block_q8_1));
+-                quantize_mmq_fp4_cuda(src1->data, src1->type, nullptr, src1_q8_1.get(), src1_scale.ptr, src0->type, use_aligned_float8, ne10, s11, s12, s13, ne10_padded,
++                quantize_mmq_fp4_cuda(src1->data, src1->type, nullptr, src1_q8_1_ptr, src1_scale.ptr, src0->type, use_aligned_float8, ne10, s11, s12, s13, ne10_padded,
+                                         ne11, ne12, ne13, stream);
+ 
+             } else {
+-                quantize_mmq_q8_1_cuda(src1->data, src1->type, nullptr, src1_q8_1.get(), src0->type, ne10, s11, s12, s13, ne10_padded,
+-                                       ne11, ne12, ne13, stream);
++                const mmq_q8_1_ds_layout ds_layout = mmq_get_q8_1_ds_layout(src0->type);
++                const ggml_cuda_q8_cache_key key = {
++                    src1->data, src1->type, GGML_CUDA_Q8_CACHE_MMQ, (int) ds_layout,
++                    ne10, ne11, ne12, ne13, nb11, nb12, nb13, ne10_padded
++                };
++                const size_t nbytes_pad_max = nbytes_base + std::max(src1_q8_1_padding, size_t(128) * sizeof(block_q8_1_mmq) + 1024);
++                bool cache_hit = false;
++                void * cached = ggml_cuda_q8_cache_acquire(ctx, src1, key, nbytes_src1_q8_1, nbytes_pad_max, cache_hit);
++                if (cached != nullptr) {
++                    src1_q8_1_ptr = (char *) cached;
++                } else {
++                    src1_q8_1.alloc(nbytes_src1_q8_1);
++                    src1_q8_1_ptr = src1_q8_1.get();
++                }
++                if (!cache_hit) {
++                    quantize_mmq_q8_1_cuda(src1->data, src1->type, nullptr, src1_q8_1_ptr, src0->type, ne10, s11, s12, s13, ne10_padded,
++                                           ne11, ne12, ne13, stream);
++                }
+             }
+             CUDA_CHECK(cudaGetLastError());
+         }
+@@ -300,7 +321,7 @@ void ggml_cuda_mul_mat_q(
+         const int64_t s13 = ne12*s12;
+ 
+         const mmq_args args = {
+-            src0_d, src0->type, (const int *) src1_q8_1.ptr, nullptr, nullptr, dst_d,
++            src0_d, src0->type, (const int *) src1_q8_1_ptr, nullptr, nullptr, dst_d,
+             src0->type == GGML_TYPE_NVFP4 && use_native_fp4 ? src1_scale.ptr : nullptr,
+             ne00, ne01, ne1, s01, ne11, s1,
+             ne02, ne12, s02, s12, s2,
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index 99da04b59..559e4ed00 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -1,4 +1,5 @@
+ #include "mmvq.cuh"
++#include "fusion.cuh"
+ #include "quantize.cuh"
+ #include "unary.cuh"
+ #include "vecdotq.cuh"
+@@ -1694,12 +1695,34 @@ void ggml_cuda_mul_mat_vec_q(
+     }
+ 
+     const int64_t ne10_padded = GGML_PAD(ne10, MATRIX_ROW_PADDING);
+-    ggml_cuda_pool_alloc<char> src1_q8_1(ctx.pool(), ne13*ne12 * ne11*ne10_padded * sizeof(block_q8_1)/QK8_1);
++    const size_t nbytes_q8_1 = size_t(ne13)*ne12 * ne11*ne10_padded * sizeof(block_q8_1)/QK8_1;
++    ggml_cuda_pool_alloc<char> src1_q8_1(ctx.pool());
++    void * src1_q8_1_ptr = nullptr;
+     {
+-        const int64_t s11 = src1->nb[1] / ts_src1;
+-        const int64_t s12 = src1->nb[2] / ts_src1;
+-        const int64_t s13 = src1->nb[3] / ts_src1;
+-        quantize_row_q8_1_cuda(src1->data, src1->type, src1_q8_1.get(), ne10, s11, s12, s13, ne10_padded, ne11, ne12, ne13, stream);
++        const bool is_cont = ggml_is_contiguous(src1);
++        const ggml_cuda_q8_cache_key key = is_cont ?
++            ggml_cuda_q8_cache_key{
++                src1->data, src1->type, GGML_CUDA_Q8_CACHE_MMVQ, 1,
++                ne10, ne11*ne12*ne13, 1, 1, size_t(ne10)*ts_src1, 0, 0, ne10_padded
++            } :
++            ggml_cuda_q8_cache_key{
++                src1->data, src1->type, GGML_CUDA_Q8_CACHE_MMVQ, 0,
++                ne10, ne11, ne12, ne13, nb11, nb12, nb13, ne10_padded
++            };
++        bool cache_hit = false;
++        void * cached = ggml_cuda_q8_cache_acquire(ctx, src1, key, nbytes_q8_1, nbytes_q8_1, cache_hit);
++        if (cached != nullptr) {
++            src1_q8_1_ptr = cached;
++        } else {
++            src1_q8_1.alloc(nbytes_q8_1);
++            src1_q8_1_ptr = src1_q8_1.get();
++        }
++        if (!cache_hit) {
++            const int64_t s11 = src1->nb[1] / ts_src1;
++            const int64_t s12 = src1->nb[2] / ts_src1;
++            const int64_t s13 = src1->nb[3] / ts_src1;
++            quantize_row_q8_1_cuda(src1->data, src1->type, src1_q8_1_ptr, ne10, s11, s12, s13, ne10_padded, ne11, ne12, ne13, stream);
++        }
+     }
+ 
+     const int64_t s01 = src0->nb[1] / ts_src0;
+@@ -1725,7 +1748,7 @@ void ggml_cuda_mul_mat_vec_q(
+     const int64_t ids_stride = ids ? ids->nb[1] / ggml_type_size(ids->type) : 0;
+ 
+     mul_mat_vec_q_switch_type(
+-        src0->data, src0->type, src1_q8_1.get(), ids_d, fusion_local, dst_d, ne00,
++        src0->data, src0->type, src1_q8_1_ptr, ids_d, fusion_local, dst_d, ne00,
+         ne01,              ncols_dst,     s01, stride_col_y,     stride_col_dst,
+         ne02, nchannels_y, nchannels_dst, s02, stride_channel_y, stride_channel_dst,
+         ne03,              ne3,           s03, s13,              s3,               ids_stride, stream);
+-- 
+2.43.0
+

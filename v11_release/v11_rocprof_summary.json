@@ -1,0 +1,329 @@
+{
+  "pp1024": {
+    "dispatches": 3448,
+    "gpu_ms": 347.316,
+    "wall_ms": 359.686,
+    "host_gap_ms": 12.37,
+    "gpu_util_pct": 96.6,
+    "top_kernels": [
+      {
+        "name": "void mul_mat_q<(ggml_type)20, 64, false, (ggml_prec)30, false, false>(char const*, char const*, ",
+        "calls": 45,
+        "ms": 43.151
+      },
+      {
+        "name": "void mul_mat_q<(ggml_type)14, 128, false, (ggml_prec)30, false, false>(char const*, char const*,",
+        "calls": 119,
+        "ms": 41.998
+      },
+      {
+        "name": "void flash_attn_ext_f16<128, 128, 16, 4, false, false, false, (ggml_type)1, (ggml_type)1, true>(",
+        "calls": 48,
+        "ms": 33.614
+      },
+      {
+        "name": "void mul_mat_q<(ggml_type)18, 64, false, (ggml_prec)30, false, false>(char const*, char const*, ",
+        "calls": 14,
+        "ms": 27.079
+      },
+      {
+        "name": "void mul_mat_q<(ggml_type)21, 64, false, (ggml_prec)30, false, false>(char const*, char const*, ",
+        "calls": 10,
+        "ms": 19.841
+      },
+      {
+        "name": "void mul_mat_q<(ggml_type)22, 64, false, (ggml_prec)30, false, false>(char const*, char const*, ",
+        "calls": 7,
+        "ms": 18.733
+      },
+      {
+        "name": "void mul_mat_q<(ggml_type)16, 64, false, (ggml_prec)30, false, false>(char const*, char const*, ",
+        "calls": 8,
+        "ms": 15.808
+      },
+      {
+        "name": "void mul_mat_q<(ggml_type)17, 64, false, (ggml_prec)30, false, false>(char const*, char const*, ",
+        "calls": 6,
+        "ms": 15.22
+      },
+      {
+        "name": "void mul_mat_q<(ggml_type)13, 128, false, (ggml_prec)30, false, false>(char const*, char const*,",
+        "calls": 44,
+        "ms": 8.591
+      },
+      {
+        "name": "void mul_mat_k16_f32<32>(HIP_vector_type<float, 4u> const*, HIP_vector_type<float, 4u> const*, f",
+        "calls": 48,
+        "ms": 8.569
+      },
+      {
+        "name": "void situ_f32_vec4<false>(HIP_vector_type<float, 4u> const*, HIP_vector_type<float, 4u> const*, ",
+        "calls": 48,
+        "ms": 8.471
+      },
+      {
+        "name": "Cijk_Alik_Bljk_S_B_Bias_HA_S_SAV_UserArgs_MT128x256x8_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AF",
+        "calls": 192,
+        "ms": 7.162
+      },
+      {
+        "name": "void mul_mat_q<(ggml_type)19, 64, false, (ggml_prec)30, false, false>(char const*, char const*, ",
+        "calls": 3,
+        "ms": 7.048
+      },
+      {
+        "name": "void mm_ids_helper<8>(int const*, int*, int*, ggml_cuda_mm_id_tile_spec*, int, int, int, HIP_vec",
+        "calls": 96,
+        "ms": 7.045
+      },
+      {
+        "name": "moe_weighted_reduction_f32_vec4(HIP_vector_type<float, 4u> const*, float const*, float const*, H",
+        "calls": 48,
+        "ms": 6.666
+      },
+      {
+        "name": "void concat_cont<unsigned int, 1>(unsigned int const*, unsigned int const*, unsigned int*, long,",
+        "calls": 101,
+        "ms": 6.427
+      },
+      {
+        "name": "Cijk_Alik_Bljk_S_B_Bias_HA_S_SAV_UserArgs_MT64x64x16_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AFE",
+        "calls": 96,
+        "ms": 6.108
+      },
+      {
+        "name": "void depth_mix_f32<192, 4, false>(float const*, float const*, float const*, float*, int, int, in",
+        "calls": 88,
+        "ms": 5.696
+      },
+      {
+        "name": "void mul_mat_q<(ggml_type)12, 128, false, (ggml_prec)30, false, false>(char const*, char const*,",
+        "calls": 30,
+        "ms": 5.692
+      },
+      {
+        "name": "Cijk_Alik_Bljk_S_B_Bias_HA_S_SAV_UserArgs_MT256x128x8_SN_LDSB0_AFC1_AG0_AGGSUA0_AGNTAB0_AFEM1_AF",
+        "calls": 48,
+        "ms": 4.636
+      }
+    ]
+  },
+  "pp5_d8192": {
+    "dispatches": 1989,
+    "gpu_ms": 20.367,
+    "wall_ms": 27.409,
+    "host_gap_ms": 7.042,
+    "gpu_util_pct": 74.3,
+    "top_kernels": [
+      {
+        "name": "void mul_mat_vec_q_moe<(ggml_type)20, 8, false>(void const*, void const*, int const*, ggml_cuda_",
+        "calls": 45,
+        "ms": 2.839
+      },
+      {
+        "name": "void mul_mat_q_few_wmma<(ggml_type)14, true, false>(char const*, HIP_vector_type<int, 4u> const*",
+        "calls": 119,
+        "ms": 1.861
+      },
+      {
+        "name": "void flash_attn_ext_f16<128, 128, 8, 4, false, false, false, (ggml_type)8, (ggml_type)2, true>(H",
+        "calls": 48,
+        "ms": 1.842
+      },
+      {
+        "name": "void mul_mat_q_few_wmma<(ggml_type)18, true, true>(char const*, HIP_vector_type<int, 4u> const*,",
+        "calls": 14,
+        "ms": 1.56
+      },
+      {
+        "name": "void mul_mat_q_few_wmma<(ggml_type)21, true, true>(char const*, HIP_vector_type<int, 4u> const*,",
+        "calls": 10,
+        "ms": 1.11
+      },
+      {
+        "name": "void loop_ctrl_fused_f32<192, 4, 2, 5>(float const*, float const*, float const*, float const*, f",
+        "calls": 96,
+        "ms": 1.012
+      },
+      {
+        "name": "void mul_mat_q_few_wmma<(ggml_type)16, true, true>(char const*, HIP_vector_type<int, 4u> const*,",
+        "calls": 8,
+        "ms": 0.995
+      },
+      {
+        "name": "void mul_mat_vec_q_moe<(ggml_type)22, 4, false>(void const*, void const*, int const*, ggml_cuda_",
+        "calls": 7,
+        "ms": 0.957
+      },
+      {
+        "name": "void mul_mat_vec_q_moe<(ggml_type)17, 4, false>(void const*, void const*, int const*, ggml_cuda_",
+        "calls": 6,
+        "ms": 0.872
+      },
+      {
+        "name": "void mul_mat_vec_q<(ggml_type)13, 1, false, false, false>(void const*, void const*, int const*, ",
+        "calls": 1,
+        "ms": 0.787
+      },
+      {
+        "name": "void mul_mat_q_few_wmma<(ggml_type)13, true, false>(char const*, HIP_vector_type<int, 4u> const*",
+        "calls": 42,
+        "ms": 0.684
+      },
+      {
+        "name": "void depth_mix_f32<192, 4, false>(float const*, float const*, float const*, float*, int, int, in",
+        "calls": 88,
+        "ms": 0.528
+      },
+      {
+        "name": "void mul_mat_q_few_wmma<(ggml_type)12, true, false>(char const*, HIP_vector_type<int, 4u> const*",
+        "calls": 29,
+        "ms": 0.455
+      },
+      {
+        "name": "void mul_mat_f<__hip_bfloat162, 32, 5, 6>(__hip_bfloat162 const*, float const*, float*, int, int",
+        "calls": 63,
+        "ms": 0.446
+      },
+      {
+        "name": "void flash_attn_stream_k_fixup_uniform<128, 8, 4>(float*, HIP_vector_type<float, 2u> const*, int",
+        "calls": 48,
+        "ms": 0.296
+      },
+      {
+        "name": "void mul_mat_vec_q<(ggml_type)8, 5, false, false, false>(void const*, void const*, int const*, g",
+        "calls": 29,
+        "ms": 0.283
+      },
+      {
+        "name": "void mul_mat_vec_q_moe<(ggml_type)19, 4, false>(void const*, void const*, int const*, ggml_cuda_",
+        "calls": 3,
+        "ms": 0.264
+      },
+      {
+        "name": "void short_conv_f32<false, true, false>(ggml_cuda_short_conv_args)",
+        "calls": 88,
+        "ms": 0.263
+      },
+      {
+        "name": "void mul_mat_vec_q_moe<(ggml_type)42, 4, false>(void const*, void const*, int const*, ggml_cuda_",
+        "calls": 3,
+        "ms": 0.244
+      },
+      {
+        "name": "void short_conv_f32<false, false, false>(ggml_cuda_short_conv_args)",
+        "calls": 86,
+        "ms": 0.233
+      }
+    ]
+  },
+  "pp5_d65536": {
+    "dispatches": 1990,
+    "gpu_ms": 23.653,
+    "wall_ms": 30.734,
+    "host_gap_ms": 7.08,
+    "gpu_util_pct": 77.0,
+    "top_kernels": [
+      {
+        "name": "void flash_attn_ext_f16<128, 128, 8, 4, false, false, false, (ggml_type)8, (ggml_type)2, true>(H",
+        "calls": 48,
+        "ms": 5.327
+      },
+      {
+        "name": "void mul_mat_vec_q_moe<(ggml_type)20, 8, false>(void const*, void const*, int const*, ggml_cuda_",
+        "calls": 45,
+        "ms": 2.756
+      },
+      {
+        "name": "void mul_mat_q_few_wmma<(ggml_type)14, true, false>(char const*, HIP_vector_type<int, 4u> const*",
+        "calls": 119,
+        "ms": 1.889
+      },
+      {
+        "name": "void mul_mat_q_few_wmma<(ggml_type)18, true, true>(char const*, HIP_vector_type<int, 4u> const*,",
+        "calls": 14,
+        "ms": 1.387
+      },
+      {
+        "name": "void mul_mat_q_few_wmma<(ggml_type)16, true, true>(char const*, HIP_vector_type<int, 4u> const*,",
+        "calls": 8,
+        "ms": 1.133
+      },
+      {
+        "name": "void loop_ctrl_fused_f32<192, 4, 2, 5>(float const*, float const*, float const*, float const*, f",
+        "calls": 96,
+        "ms": 1.011
+      },
+      {
+        "name": "void mul_mat_q_few_wmma<(ggml_type)21, true, true>(char const*, HIP_vector_type<int, 4u> const*,",
+        "calls": 10,
+        "ms": 0.979
+      },
+      {
+        "name": "void mul_mat_vec_q_moe<(ggml_type)22, 4, false>(void const*, void const*, int const*, ggml_cuda_",
+        "calls": 7,
+        "ms": 0.949
+      },
+      {
+        "name": "void mul_mat_vec_q_moe<(ggml_type)17, 4, false>(void const*, void const*, int const*, ggml_cuda_",
+        "calls": 6,
+        "ms": 0.865
+      },
+      {
+        "name": "void mul_mat_vec_q<(ggml_type)13, 1, false, false, false>(void const*, void const*, int const*, ",
+        "calls": 1,
+        "ms": 0.757
+      },
+      {
+        "name": "void mul_mat_q_few_wmma<(ggml_type)13, true, false>(char const*, HIP_vector_type<int, 4u> const*",
+        "calls": 42,
+        "ms": 0.69
+      },
+      {
+        "name": "void depth_mix_f32<192, 4, false>(float const*, float const*, float const*, float*, int, int, in",
+        "calls": 88,
+        "ms": 0.527
+      },
+      {
+        "name": "void mul_mat_q_few_wmma<(ggml_type)12, true, false>(char const*, HIP_vector_type<int, 4u> const*",
+        "calls": 29,
+        "ms": 0.467
+      },
+      {
+        "name": "void mul_mat_f<__hip_bfloat162, 32, 5, 6>(__hip_bfloat162 const*, float const*, float*, int, int",
+        "calls": 63,
+        "ms": 0.449
+      },
+      {
+        "name": "void flash_attn_stream_k_fixup_uniform<128, 8, 4>(float*, HIP_vector_type<float, 2u> const*, int",
+        "calls": 48,
+        "ms": 0.311
+      },
+      {
+        "name": "void mul_mat_vec_q<(ggml_type)8, 5, false, false, false>(void const*, void const*, int const*, g",
+        "calls": 29,
+        "ms": 0.285
+      },
+      {
+        "name": "void mul_mat_vec_q_moe<(ggml_type)19, 4, false>(void const*, void const*, int const*, ggml_cuda_",
+        "calls": 3,
+        "ms": 0.285
+      },
+      {
+        "name": "void short_conv_f32<false, true, false>(ggml_cuda_short_conv_args)",
+        "calls": 88,
+        "ms": 0.264
+      },
+      {
+        "name": "void mul_mat_vec_q_moe<(ggml_type)42, 4, false>(void const*, void const*, int const*, ggml_cuda_",
+        "calls": 3,
+        "ms": 0.25
+      },
+      {
+        "name": "void short_conv_f32<false, false, false>(ggml_cuda_short_conv_args)",
+        "calls": 86,
+        "ms": 0.233
+      }
+    ]
+  }
+}

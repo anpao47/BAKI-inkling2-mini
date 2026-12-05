@@ -1,0 +1,260 @@
+From 762383ffb76205126d519b6781b6a31e72aac4e9 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Fri, 4 Dec 2026 20:45:31 -0500
+Subject: [PATCH] v11(11b1): fused single-launch loop_ctrl_down+up kernel
+ (192->96 dispatches/step, bit-exact)
+
+---
+ ggml/src/ggml-cuda/inkling2.cu | 222 +++++++++++++++++++++++++++++++--
+ 1 file changed, 213 insertions(+), 9 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/inkling2.cu b/ggml/src/ggml-cuda/inkling2.cu
+index 7564b57ba..a58f817aa 100644
+--- a/ggml/src/ggml-cuda/inkling2.cu
++++ b/ggml/src/ggml-cuda/inkling2.cu
+@@ -605,14 +605,218 @@ static __global__ void loop_ctrl_up_f32(
+     }
+ }
+ 
++// Phase 11B-1: Fused single-launch loop_ctrl_down + loop_ctrl_up (192 -> 96 dispatches/step, bit-exact)
++// Uses N_BLK <= min(rank, sm_count, 32) persistent blocks (all simultaneously resident on >=32 CU GPUs)
++// with block_size=192 matching loop_ctrl_down_f32<192,4,T> and loop_ctrl_up_f32<T,2> FP32 reduction order bit-for-bit.
++#if defined(GGML_USE_HIP)
++static int * loop_ctrl_get_barrier(int device) {
++    static int * barriers[GGML_CUDA_MAX_DEVICES] = {};
++    if (barriers[device] == nullptr) {
++        ggml_cuda_set_device(device);
++        CUDA_CHECK(cudaMalloc(&barriers[device], 2 * sizeof(int)));
++        CUDA_CHECK(cudaMemset(barriers[device], 0, 2 * sizeof(int)));
++    }
++    return barriers[device];
++}
++
++static bool loop_ctrl_fuse_disabled() {
++    static const bool disabled = []() {
++        const char * e = getenv("GGML_CUDA_LOOP_CTRL_FUSE_DISABLE");
++        return e != nullptr && e[0] != '\0' && atoi(e) != 0;
++    }();
++    return disabled;
++}
++
++template <int block_size, int VEC_D, int VEC_U, int T_VAL>
++static __global__ __launch_bounds__(block_size, 2) void loop_ctrl_fused_f32(
++        const float * __restrict__ cur,
++        const float * __restrict__ msg,
++        const float * __restrict__ w_down,
++        const float * __restrict__ w_gain,
++        const float * __restrict__ w_forget,
++        float       * __restrict__ gate,
++        float       * __restrict__ dst,
++        int         * __restrict__ barrier,
++        const int n,
++        const int rank,
++        const int64_t cur_s1,
++        const int64_t msg_s1,
++        const int64_t wd_s1,
++        const int64_t gate_s1,
++        const int64_t wg_s1,
++        const int64_t wf_s1,
++        const int64_t dst_s1,
++        const float eps) {
++    ggml_cuda_pdl_lc();
++    constexpr int NW = block_size / WARP_SIZE;
++    const int bid   = blockIdx.x;
++    const int n_blk = gridDim.x;
++    const int tid   = threadIdx.x;
++    const int warp  = tid / WARP_SIZE;
++    const int lane  = tid % WARP_SIZE;
++
++    __shared__ float s_acc[NW][4 * T_VAL];
++    __shared__ float s_gate[T_VAL][128];
++
++    ggml_cuda_pdl_sync();
++
++    // Phase 1: 1 rank row per block (n_blk == rank == 64 -> 64 blocks across 56 CUs, 100% CU util)
++    if (bid < rank) {
++        const float * wr = w_down + bid * wd_s1;
++        float ss_c[T_VAL] = {0.0f};
++        float ss_m[T_VAL] = {0.0f};
++        float dd_c[T_VAL] = {0.0f};
++        float dd_m[T_VAL] = {0.0f};
++
++        for (int i = tid * VEC_D; i < n; i += block_size * VEC_D) {
++            float w0[VEC_D], w1[VEC_D];
++            loop_ctrl_load(w0, wr + i);
++            loop_ctrl_load(w1, wr + n + i);
++#pragma unroll
++            for (int t = 0; t < T_VAL; ++t) {
++                float c[VEC_D], m[VEC_D];
++                loop_ctrl_load(c, cur + t * cur_s1 + i);
++                loop_ctrl_load(m, msg + t * msg_s1 + i);
++#pragma unroll
++                for (int j = 0; j < VEC_D; ++j) {
++                    ss_c[t] += c[j] * c[j];
++                    ss_m[t] += m[j] * m[j];
++                    dd_c[t] += w0[j] * c[j];
++                    dd_m[t] += w1[j] * m[j];
++                }
++            }
++        }
++
++#pragma unroll
++        for (int t = 0; t < T_VAL; ++t) {
++            ss_c[t] = warp_reduce_sum(ss_c[t]);
++            ss_m[t] = warp_reduce_sum(ss_m[t]);
++            dd_c[t] = warp_reduce_sum(dd_c[t]);
++            dd_m[t] = warp_reduce_sum(dd_m[t]);
++            if (lane == 0) {
++                s_acc[warp][4 * t + 0] = ss_c[t];
++                s_acc[warp][4 * t + 1] = ss_m[t];
++                s_acc[warp][4 * t + 2] = dd_c[t];
++                s_acc[warp][4 * t + 3] = dd_m[t];
++            }
++        }
++        __syncthreads();
++
++        if (tid < T_VAL) {
++            float sc = 0.0f, sm = 0.0f, dc = 0.0f, dm = 0.0f;
++#pragma unroll
++            for (int ww = 0; ww < NW; ++ww) {
++                sc += s_acc[ww][4 * tid + 0];
++                sm += s_acc[ww][4 * tid + 1];
++                dc += s_acc[ww][4 * tid + 2];
++                dm += s_acc[ww][4 * tid + 3];
++            }
++            gate[tid * gate_s1 + bid] = rsqrtf(sc / n + eps) * dc + rsqrtf(sm / n + eps) * dm;
++        }
++    }
++
++    __syncthreads();
++    if (tid == 0) {
++        if (bid < rank) {
++            __scoped_atomic_fetch_add(&barrier[0], 1, __ATOMIC_RELEASE, __MEMORY_SCOPE_DEVICE);
++        }
++        while (__scoped_atomic_load_n(&barrier[0], __ATOMIC_ACQUIRE, __MEMORY_SCOPE_DEVICE) < rank) {
++        }
++    }
++    __syncthreads();
++
++    // Load full gate[T_VAL][rank] into LDS once per block
++    for (int idx = tid; idx < T_VAL * rank; idx += block_size) {
++        const int t = idx / rank;
++        const int r = idx % rank;
++        s_gate[t][r] = gate[t * gate_s1 + r];
++    }
++    __syncthreads();
++
++    // Phase 2: 6 warps * 64 blocks = 384 warps -> 6 rows per warp for n=2304
++    const int row_stride = n_blk * NW;
++    for (int i = bid * NW + warp; i < n; i += row_stride) {
++        const float * wgi_row = w_gain   + i * wg_s1;
++        const float * wfi_row = w_forget + i * wf_s1;
++
++        float g[T_VAL] = {0.0f};
++        float f[T_VAL] = {0.0f};
++        for (int k = lane * VEC_U; k < rank; k += WARP_SIZE * VEC_U) {
++            float wgv[VEC_U], wfv[VEC_U];
++            loop_ctrl_load(wgv, wgi_row + k);
++            loop_ctrl_load(wfv, wfi_row + k);
++#pragma unroll
++            for (int t = 0; t < T_VAL; ++t) {
++#pragma unroll
++                for (int j = 0; j < VEC_U; ++j) {
++                    const float gv = s_gate[t][k + j];
++                    g[t] += wgv[j] * gv;
++                    f[t] += wfv[j] * gv;
++                }
++            }
++        }
++#pragma unroll
++        for (int t = 0; t < T_VAL; ++t) {
++            g[t] = warp_reduce_sum(g[t]);
++            f[t] = warp_reduce_sum(f[t]);
++        }
++        if (lane == 0) {
++#pragma unroll
++            for (int t = 0; t < T_VAL; ++t) {
++                const float c = cur[t * cur_s1 + i];
++                const float m = msg[t * msg_s1 + i];
++                const float a = __fsub_rn(c, __fmul_rn(tanhf(f[t]), c));
++                dst[t * dst_s1 + i] = __fadd_rn(a, __fmul_rn(tanhf(g[t]), m));
++            }
++        }
++    }
++
++    __syncthreads();
++    if (tid == 0) {
++        if (__scoped_atomic_fetch_add(&barrier[1], 1, __ATOMIC_ACQ_REL, __MEMORY_SCOPE_DEVICE) == n_blk - 1) {
++            __scoped_atomic_store_n(&barrier[0], 0, __ATOMIC_RELAXED, __MEMORY_SCOPE_DEVICE);
++            __scoped_atomic_store_n(&barrier[1], 0, __ATOMIC_RELEASE, __MEMORY_SCOPE_DEVICE);
++        }
++    }
++}
++#endif // defined(GGML_USE_HIP)
++
+ template <int T_VAL>
+ static void launch_loop_ctrl_t(
+-        cudaStream_t stream, const ggml_tensor * cur, const ggml_tensor * msg, float eps,
++        ggml_backend_cuda_context & ctx, cudaStream_t stream, const ggml_tensor * cur, const ggml_tensor * msg, float eps,
+         const ggml_tensor * w_down, const ggml_tensor * w_gain, const ggml_tensor * w_forget,
+         ggml_tensor * gate, ggml_tensor * dst) {
+     const int64_t n    = cur->ne[0];
+     const int64_t rank = w_down->ne[1];
+ 
++#if defined(GGML_USE_HIP)
++    {
++        const auto & dev = ggml_cuda_info().devices[ctx.device];
++        const bool use_vec4 = (n % 4 == 0) &&
++            ((cur->nb[1] | msg->nb[1] | w_down->nb[1]) % 16 == 0) &&
++            (((uintptr_t) cur->data | (uintptr_t) msg->data | (uintptr_t) w_down->data) % 16 == 0);
++        const bool use_vec2 = (rank % 2 == 0) &&
++            ((gate->nb[1] | w_gain->nb[1] | w_forget->nb[1]) % 8 == 0) &&
++            (((uintptr_t) gate->data | (uintptr_t) w_gain->data | (uintptr_t) w_forget->data) % 8 == 0);
++        if (!loop_ctrl_fuse_disabled() && GGML_CUDA_CC_IS_RDNA4(dev.cc) &&
++            dev.nsm >= 28 && rank > 0 && rank <= 64 && use_vec4 && use_vec2) {
++            constexpr int block_size = 192;
++            const int n_blk = std::max<int>((int) rank, std::min<int>(dev.nsm * 4, 112));
++            int * barrier = loop_ctrl_get_barrier(ctx.device);
++            const ggml_cuda_kernel_launch_params params(dim3(n_blk, 1, 1), dim3(block_size, 1, 1), 0, stream);
++            ggml_cuda_kernel_launch(loop_ctrl_fused_f32<block_size, 4, 2, T_VAL>, params,
++                (const float *) cur->data, (const float *) msg->data, (const float *) w_down->data,
++                (const float *) w_gain->data, (const float *) w_forget->data,
++                (float *) gate->data, (float *) dst->data, barrier, (int) n, (int) rank,
++                (int64_t) (cur->nb[1]/sizeof(float)), (int64_t) (msg->nb[1]/sizeof(float)),
++                (int64_t) (w_down->nb[1]/sizeof(float)), (int64_t) (gate->nb[1]/sizeof(float)),
++                (int64_t) (w_gain->nb[1]/sizeof(float)), (int64_t) (w_forget->nb[1]/sizeof(float)),
++                (int64_t) (dst->nb[1]/sizeof(float)), eps);
++            return;
++        }
++    }
++#endif
++
+     {
+         constexpr int block_size = 192;
+         const bool use_vec4 = (n % 4 == 0) &&
+@@ -652,14 +856,14 @@ void ggml_cuda_op_loop_ctrl(ggml_backend_cuda_context & ctx, const ggml_tensor *
+ 
+     cudaStream_t stream = ctx.stream();
+     switch (T) {
+-        case 1: launch_loop_ctrl_t<1>(stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
+-        case 2: launch_loop_ctrl_t<2>(stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
+-        case 3: launch_loop_ctrl_t<3>(stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
+-        case 4: launch_loop_ctrl_t<4>(stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
+-        case 5: launch_loop_ctrl_t<5>(stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
+-        case 6: launch_loop_ctrl_t<6>(stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
+-        case 7: launch_loop_ctrl_t<7>(stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
+-        case 8: launch_loop_ctrl_t<8>(stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
++        case 1: launch_loop_ctrl_t<1>(ctx, stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
++        case 2: launch_loop_ctrl_t<2>(ctx, stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
++        case 3: launch_loop_ctrl_t<3>(ctx, stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
++        case 4: launch_loop_ctrl_t<4>(ctx, stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
++        case 5: launch_loop_ctrl_t<5>(ctx, stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
++        case 6: launch_loop_ctrl_t<6>(ctx, stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
++        case 7: launch_loop_ctrl_t<7>(ctx, stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
++        case 8: launch_loop_ctrl_t<8>(ctx, stream, cur, msg, eps, w_down, w_gain, w_forget, gate, dst); break;
+         default: GGML_ABORT("unsupported T in ggml_cuda_op_loop_ctrl");
+     }
+ }
+-- 
+2.43.0
+
