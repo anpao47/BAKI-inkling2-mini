@@ -1,0 +1,253 @@
+From 3c187544785d838ff1c744da981b077472c9b3f2 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Sat, 5 Dec 2026 08:59:44 -0500
+Subject: [PATCH] v12(12b): zero-copy elision of contiguous Q=1 depth_mix CONT
+ nodes in fusion.cu (-63 copyBuffer in pp5, -59 in pp1024, 0B VRAM, bit-exact)
+
+---
+ ggml/src/ggml-cuda/fusion.cu | 152 ++++++++++++++++++++++++++++++-----
+ ggml/src/ggml-cuda/norm.cu   |   4 +-
+ 2 files changed, 134 insertions(+), 22 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 30788dc57..25a016272 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -2292,6 +2292,67 @@ bool ggml_cuda_pad_k16_handle(ggml_backend_cuda_context * cuda_ctx, ggml_tensor
+     return false;
+ }
+ 
++static bool ggml_cuda_is_fusible_loop_ctrl_at(const ggml_cgraph * cgraph, int i) {
++    static constexpr ggml_op ops[] = {
++        GGML_OP_CONCAT, GGML_OP_RMS_NORM, GGML_OP_RESHAPE, GGML_OP_MUL_MAT,
++        GGML_OP_MUL_MAT, GGML_OP_UNARY, GGML_OP_MUL, GGML_OP_SUB,
++        GGML_OP_MUL_MAT, GGML_OP_UNARY, GGML_OP_MUL, GGML_OP_ADD,
++    };
++    constexpr int n = sizeof(ops)/sizeof(ops[0]);
++    if (i + n > cgraph->n_nodes) {
++        return false;
++    }
++    for (int k = 0; k < n; ++k) {
++        if (cgraph->nodes[i + k]->op != ops[k]) {
++            return false;
++        }
++    }
++    ggml_tensor * const * nd = cgraph->nodes + i;
++    const ggml_tensor * cc = nd[0];
++    if (ggml_get_op_params_i32(cc, 0) != 1 || cc->src[0]->op != GGML_OP_RESHAPE || cc->src[1]->op != GGML_OP_RESHAPE) {
++        return false;
++    }
++    const ggml_tensor * cur  = cc->src[0]->src[0];
++    const ggml_tensor * msg  = cc->src[1]->src[0];
++    const ggml_tensor * down = nd[3];
++    const ggml_tensor * wd   = down->src[0];
++    const ggml_tensor * wf   = nd[4]->src[0];
++    const ggml_tensor * wg   = nd[8]->src[0];
++    const ggml_tensor * dst  = nd[11];
++    if (nd[1]->src[0] != cc || nd[2]->src[0] != nd[1] || down->src[1] != nd[2] || nd[4]->src[1] != down ||
++        ggml_get_unary_op(nd[5]) != GGML_UNARY_OP_TANH || nd[5]->src[0] != nd[4] ||
++        nd[6]->src[0] != nd[5] || nd[6]->src[1] != cur || nd[7]->src[0] != cur || nd[7]->src[1] != nd[6] ||
++        nd[8]->src[1] != down || ggml_get_unary_op(nd[9]) != GGML_UNARY_OP_TANH || nd[9]->src[0] != nd[8] ||
++        nd[10]->src[0] != nd[9] || nd[10]->src[1] != msg || dst->src[0] != nd[7] || dst->src[1] != nd[10]) {
++        return false;
++    }
++    const int64_t ne   = cur->ne[0];
++    const int64_t T    = cur->ne[1];
++    const int64_t rank = wd->ne[1];
++    if (T > GGML_CUDA_LOOP_CTRL_MAX_TOKENS || !ggml_is_contiguous(cur) || !ggml_is_contiguous(msg) || !ggml_are_same_shape(cur, msg) ||
++        cur->ne[2] != 1 || cur->ne[3] != 1 || !ggml_are_same_shape(cur, dst) || !ggml_is_contiguous(dst) ||
++        !ggml_is_contiguous(down) || down->ne[0] != rank || down->ne[1] != T) {
++        return false;
++    }
++    for (const ggml_tensor * t : std::initializer_list<const ggml_tensor *>{ cur, msg, wd, wf, wg, down, dst }) {
++        if (t->type != GGML_TYPE_F32) {
++            return false;
++        }
++    }
++    for (const ggml_tensor * w : { wd, wf, wg }) {
++        if (!ggml_is_contiguous(w) || w->ne[2] != 1 || w->ne[3] != 1) {
++            return false;
++        }
++    }
++    if (wd->ne[0] != 2*ne || wf->ne[0] != rank || wg->ne[0] != rank || wf->ne[1] != ne || wg->ne[1] != ne) {
++        return false;
++    }
++    const int outs[] = { i + 3, i + n - 1 };
++    return ggml_can_fuse_subgraph(cgraph, i, n, ops, outs, 2) &&
++           ggml_cuda_check_fusion_memory_ranges(cgraph, i, n, outs, 2) &&
++           !ggml_cuda_tensors_overlap(dst, down);
++}
++
+ void ggml_cuda_planar_depth_mix_clear() {
+     g_planar_dm.clear();
+ }
+@@ -2367,11 +2428,15 @@ void ggml_cuda_planar_depth_mix_prepare(ggml_backend_cuda_context * cuda_ctx, gg
+             ggml_get_op_params_f32(sm, 1) != 0.0f || tr->src[0] != cc || ct->src[0] != tr || mm2->src[0] != sm || mm2->src[1] != ct) {
+             continue;
+         }
++        static const bool q1_elide_disabled = []() {
++            const char * e = getenv("GGML_CUDA_COPY_ELIDE_DISABLE");
++            return e != nullptr && e[0] != '\0' && atoi(e) != 0;
++        }();
+         const int64_t ne = cur->ne[0];
+         const int64_t T  = cur->ne[2];
+         const int64_t B  = stack->ne[1];
+         const int64_t Q  = query->ne[1];
+-        if (Q <= 1 || (ne % 4) != 0 || (mm2->flags & GGML_TENSOR_FLAG_OUTPUT) != 0) {
++        if ((Q < 1 || (Q == 1 && q1_elide_disabled)) || (ne % 4) != 0 || (mm2->flags & GGML_TENSOR_FLAG_OUTPUT) != 0) {
+             continue;
+         }
+         bool types_ok = true;
+@@ -2413,6 +2478,8 @@ void ggml_cuda_planar_depth_mix_prepare(ggml_backend_cuda_context * cuda_ctx, gg
+         int                 cont_idx;
+         int                 last_use;
+         bool                can_elide;
++        bool                consumer_overlaps_mm2;
++        std::vector<int>    use_idxs;
+     };
+     std::unordered_map<const ggml_tensor *, view_ref> view_map;
+     std::unordered_map<const ggml_tensor *, cont_rec> cont_map;
+@@ -2470,7 +2537,7 @@ void ggml_cuda_planar_depth_mix_prepare(ggml_backend_cuda_context * cuda_ctx, gg
+                     if (is_valid_cont) {
+                         vit->second.cont_uses++;
+                         const bool elide_init = (nd->flags & GGML_TENSOR_FLAG_OUTPUT) == 0;
+-                        cont_map[nd] = cont_rec{ vit->second.mm2, vit->second.q, j, j, elide_init };
++                        cont_map[nd] = cont_rec{ vit->second.mm2, vit->second.q, j, j, elide_init, false, {} };
+                     } else {
+                         mit2->second.valid = false;
+                     }
+@@ -2507,8 +2574,15 @@ void ggml_cuda_planar_depth_mix_prepare(ggml_backend_cuda_context * cuda_ctx, gg
+                 if (!safe_op) {
+                     cr.can_elide = false;
+                 }
+-                if (nd->op != GGML_OP_RESHAPE && (nd->data == root->data || ggml_cuda_tensors_overlap(nd, cr.mm2))) {
+-                    cr.can_elide = false;
++                if (nd->op != GGML_OP_RESHAPE) {
++                    if (cr.use_idxs.empty() || cr.use_idxs.back() != j) {
++                        cr.use_idxs.push_back(j);
++                    }
++                    if (nd->data == root->data) {
++                        cr.can_elide = false;
++                    } else if (ggml_cuda_tensors_overlap(nd, cr.mm2)) {
++                        cr.consumer_overlaps_mm2 = true;
++                    }
+                 }
+             } else if (!clean_reshape) {
+                 // Walk all the way to see if a non-reshape view touched a tracked CONT
+@@ -2524,15 +2598,26 @@ void ggml_cuda_planar_depth_mix_prepare(ggml_backend_cuda_context * cuda_ctx, gg
+         }
+     }
+ 
+-    // Pass 3: populate planar_mm2, elided_cont, and fast_copy_cont
++    // Pass 3: populate planar_mm2 (Q > 1 only), elided_cont (Q >= 1), and fast_copy_cont (Q > 1 only)
+     for (const auto & kv : mm2_map) {
+-        if (kv.second.valid) {
++        if (kv.second.valid && kv.second.Q > 1) {
+             g_planar_dm.planar_mm2.insert(kv.first);
+         }
+     }
+-    if (g_planar_dm.planar_mm2.empty()) {
+-        return;
+-    }
++
++    auto has_write_overlap = [&](int lo, int hi, const ggml_tensor * target) -> bool {
++        for (int k = lo; k <= hi; ++k) {
++            const ggml_tensor * w = cgraph->nodes[k];
++            if (w->op == GGML_OP_NONE || w->op == GGML_OP_RESHAPE || w->op == GGML_OP_VIEW ||
++                w->op == GGML_OP_PERMUTE || w->op == GGML_OP_TRANSPOSE) {
++                continue;
++            }
++            if (w->data != nullptr && w->buffer != nullptr && ggml_cuda_tensors_overlap(w, target)) {
++                return true;
++            }
++        }
++        return false;
++    };
+ 
+     for (auto & kv : cont_map) {
+         const ggml_tensor * c = kv.first;
+@@ -2544,27 +2629,54 @@ void ggml_cuda_planar_depth_mix_prepare(ggml_backend_cuda_context * cuda_ctx, gg
+         const auto & mc = mit->second;
+         void * planar_ptr = (char *) cr.mm2->data + (size_t) cr.q * (size_t) mc.n * (size_t) mc.T * sizeof(float);
+ 
+-        if (cr.can_elide && cr.last_use > cr.cont_idx) {
+-            for (int k = cr.cont_idx + 1; k <= cr.last_use; ++k) {
+-                const ggml_tensor * w = cgraph->nodes[k];
+-                if (w->op == GGML_OP_NONE || w->op == GGML_OP_RESHAPE || w->op == GGML_OP_VIEW ||
+-                    w->op == GGML_OP_PERMUTE || w->op == GGML_OP_TRANSPOSE) {
+-                    continue;
++        bool elide_ok = false;
++        if (cr.can_elide) {
++            if (!cr.consumer_overlaps_mm2 && !has_write_overlap(cr.cont_idx + 1, cr.last_use, cr.mm2)) {
++                elide_ok = true;
++            } else if (mc.Q == 1 && cr.use_idxs.size() == 1) {
++                // Pattern B: sole consumer is an exact in-place RMS_NORM (+ optional fused MUL) on mm2
++                const int j_rms = cr.use_idxs[0];
++                const ggml_tensor * rms = cgraph->nodes[j_rms];
++                if (rms->op == GGML_OP_RMS_NORM && rms->data == cr.mm2->data &&
++                    ggml_is_contiguous(rms) && ggml_nelements(rms) == ggml_nelements(cr.mm2) &&
++                    !has_write_overlap(cr.cont_idx + 1, j_rms - 1, cr.mm2)) {
++                    bool mul_ok = true;
++                    if (j_rms + 1 < cgraph->n_nodes && cgraph->nodes[j_rms + 1]->op == GGML_OP_MUL) {
++                        const ggml_tensor * mul = cgraph->nodes[j_rms + 1];
++                        if (mul->src[0] == rms || mul->src[1] == rms) {
++                            mul_ok = (mul->data == cr.mm2->data && ggml_is_contiguous(mul) && ggml_nelements(mul) == ggml_nelements(cr.mm2)) ||
++                                     !ggml_cuda_tensors_overlap(mul, cr.mm2);
++                        }
++                    }
++                    elide_ok = mul_ok;
+                 }
+-                if (w->data != nullptr && w->buffer != nullptr && ggml_cuda_tensors_overlap(w, cr.mm2)) {
+-                    cr.can_elide = false;
+-                    break;
++            } else if (mc.Q == 1 && !cr.use_idxs.empty() && mc.T <= GGML_CUDA_LOOP_CTRL_MAX_TOKENS) {
++                // Pattern C: all consumers belong to a single fusible loop_ctrl subgraph (which only writes down & dst,
++                // and finishes reading cur across all blocks before writing dst per-row in-place)
++                const int k_lc = cr.use_idxs.front();
++                if (cr.use_idxs.back() <= k_lc + 11 && ggml_cuda_is_fusible_loop_ctrl_at(cgraph, k_lc)) {
++                    const ggml_tensor * down = cgraph->nodes[k_lc + 3];
++                    const ggml_tensor * dst  = cgraph->nodes[k_lc + 11];
++                    if (!has_write_overlap(cr.cont_idx + 1, k_lc - 1, cr.mm2) &&
++                        !ggml_cuda_tensors_overlap(down, cr.mm2) &&
++                        (dst->data == cr.mm2->data || !ggml_cuda_tensors_overlap(dst, cr.mm2))) {
++                        elide_ok = true;
++                    }
+                 }
+             }
+         }
+ 
+-        if (cr.can_elide) {
++        if (elide_ok) {
+             g_planar_dm.elided_cont[c] = planar_ptr;
+-        } else {
++        } else if (mc.Q > 1) {
+             g_planar_dm.fast_copy_cont[c] = planar_ptr;
+         }
+     }
+ 
++    if (g_planar_dm.planar_mm2.empty() && g_planar_dm.elided_cont.empty() && g_planar_dm.fast_copy_cont.empty()) {
++        return;
++    }
++
+     g_planar_dm.active = true;
+ }
+ 
+diff --git a/ggml/src/ggml-cuda/norm.cu b/ggml/src/ggml-cuda/norm.cu
+index f86f2d0c2..8b3a3f6f7 100644
+--- a/ggml/src/ggml-cuda/norm.cu
++++ b/ggml/src/ggml-cuda/norm.cu
+@@ -1041,9 +1041,9 @@ void ggml_cuda_op_l2_norm(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+ // ============================================================================
+ template <int block_size, int cache_kind, mmq_q8_1_ds_layout ds_layout, bool single_pass>
+ static __global__ void rms_norm_mul_q8_1_f32(
+-        const float * __restrict__ x,
++        const float * x,
+         const float * __restrict__ w,
+-        float       * __restrict__ dst,
++        float       * dst,
+         void        * __restrict__ vy,
+         const int ncols,
+         const int ncols_padded,
+-- 
+2.43.0
+

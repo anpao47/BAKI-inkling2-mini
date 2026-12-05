@@ -1,0 +1,41 @@
+From 25cbf7eff86d7247110ded6dab23f74e9ab8ce87 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Sat, 5 Dec 2026 09:11:15 -0500
+Subject: [PATCH] v12(12d): fix loop_ctrl_get_barrier first-launch stream race
+ via cudaMemsetAsync
+
+---
+ ggml/src/ggml-cuda/inkling2.cu | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/inkling2.cu b/ggml/src/ggml-cuda/inkling2.cu
+index 071ed6fae..f9ba82d13 100644
+--- a/ggml/src/ggml-cuda/inkling2.cu
++++ b/ggml/src/ggml-cuda/inkling2.cu
+@@ -654,12 +654,12 @@ static __global__ void loop_ctrl_up_f32(
+ // Uses N_BLK <= min(rank, sm_count, 32) persistent blocks (all simultaneously resident on >=32 CU GPUs)
+ // with block_size=192 matching loop_ctrl_down_f32<192,4,T> and loop_ctrl_up_f32<T,2> FP32 reduction order bit-for-bit.
+ #if defined(GGML_USE_HIP)
+-static int * loop_ctrl_get_barrier(int device) {
++static int * loop_ctrl_get_barrier(int device, cudaStream_t stream) {
+     static int * barriers[GGML_CUDA_MAX_DEVICES] = {};
+     if (barriers[device] == nullptr) {
+         ggml_cuda_set_device(device);
+         CUDA_CHECK(cudaMalloc(&barriers[device], 2 * sizeof(int)));
+-        CUDA_CHECK(cudaMemset(barriers[device], 0, 2 * sizeof(int)));
++        CUDA_CHECK(cudaMemsetAsync(barriers[device], 0, 2 * sizeof(int), stream));
+     }
+     return barriers[device];
+ }
+@@ -851,7 +851,7 @@ static void launch_loop_ctrl_t(
+             dev.nsm >= 28 && rank > 0 && rank <= 64 && use_vec4 && use_vec2) {
+             constexpr int block_size = 192;
+             const int n_blk = std::max<int>((int) rank, std::min<int>(dev.nsm * 4, 112));
+-            int * barrier = loop_ctrl_get_barrier(ctx.device);
++            int * barrier = loop_ctrl_get_barrier(ctx.device, stream);
+             const ggml_cuda_kernel_launch_params params(dim3(n_blk, 1, 1), dim3(block_size, 1, 1), 0, stream);
+             ggml_cuda_kernel_launch(loop_ctrl_fused_f32<block_size, 4, 2, T_VAL>, params,
+                 (const float *) cur->data, (const float *) msg->data, (const float *) w_down->data,
+-- 
+2.43.0
+

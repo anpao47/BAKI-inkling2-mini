@@ -1,0 +1,188 @@
+From bbbf70ce847ec25cd7d0af751de0bcd7b06204fa Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Sat, 5 Dec 2026 09:02:08 -0500
+Subject: [PATCH] v12(12c): fused CONCAT(dim=1)+RMS_NORM for prefill loop
+ control (-96 concat_cont dispatches, ~4.3ms GPU off pp1024, 0B spill,
+ bit-exact)
+
+---
+ ggml/src/ggml-cuda/fusion.cu | 55 +++++++++++++++++++++++++
+ ggml/src/ggml-cuda/norm.cu   | 79 ++++++++++++++++++++++++++++++++++++
+ ggml/src/ggml-cuda/norm.cuh  |  4 ++
+ 3 files changed, 138 insertions(+)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 25a016272..03dbba7ba 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -2885,6 +2885,58 @@ static int ggml_cuda_try_fuse_loop_ctrl(ggml_backend_cuda_context * cuda_ctx, gg
+     return n - 1;
+ }
+ 
++static int ggml_cuda_try_fuse_concat_rms_norm(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
++    static const bool disabled = []() {
++        const char * v1 = getenv("GGML_CUDA_INKLING2_FUSE_DISABLE");
++        if (v1 != nullptr && v1[0] != '\0' && v1[0] != '0') {
++            return true;
++        }
++        const char * v2 = getenv("GGML_CUDA_CONCAT_RMS_DISABLE");
++        return v2 != nullptr && v2[0] != '\0' && atoi(v2) != 0;
++    }();
++    if (disabled || i + 2 > cgraph->n_nodes) {
++        return 0;
++    }
++    const ggml_tensor * cc  = cgraph->nodes[i];
++    ggml_tensor *       rms = cgraph->nodes[i + 1];
++    if (cc->op != GGML_OP_CONCAT || ggml_get_op_params_i32(cc, 0) != 1 ||
++        rms->op != GGML_OP_RMS_NORM || rms->src[0] != cc) {
++        return 0;
++    }
++    const ggml_tensor * a = cc->src[0];
++    const ggml_tensor * b = cc->src[1];
++    if (a == nullptr || b == nullptr) {
++        return 0;
++    }
++    ggml_tensor a_tmp, b_tmp;
++    const ggml_tensor * a_r = planar_dm_resolve_ptr(a, a_tmp);
++    const ggml_tensor * b_r = planar_dm_resolve_ptr(b, b_tmp);
++    if (a_r->type != GGML_TYPE_F32 || b_r->type != GGML_TYPE_F32 || cc->type != GGML_TYPE_F32 || rms->type != GGML_TYPE_F32) {
++        return 0;
++    }
++    if (!ggml_is_contiguous(a_r) || !ggml_is_contiguous(b_r) || !ggml_is_contiguous(rms)) {
++        return 0;
++    }
++    if (a_r->ne[0] != b_r->ne[0] || a_r->ne[1] != 1 || b_r->ne[1] != 1 ||
++        a_r->ne[2] != b_r->ne[2] || a_r->ne[3] != 1 || b_r->ne[3] != 1 ||
++        a_r->ne[0] <= 0 || (a_r->ne[0] % 4) != 0 || a_r->ne[0] > 4096 || a_r->ne[2] <= 0) {
++        return 0;
++    }
++    if ((((uintptr_t) a_r->data | (uintptr_t) b_r->data | (uintptr_t) rms->data) % 16) != 0) {
++        return 0;
++    }
++    static constexpr ggml_op ops[2] = { GGML_OP_CONCAT, GGML_OP_RMS_NORM };
++    const int out = i + 1;
++    if (!ggml_can_fuse_subgraph(cgraph, i, 2, ops, &out, 1)) {
++        return 0;
++    }
++    if (ggml_cuda_tensors_overlap(a_r, rms) || ggml_cuda_tensors_overlap(b_r, rms)) {
++        return 0;
++    }
++    ggml_cuda_op_concat_rms_norm_f32(*cuda_ctx, a_r, b_r, rms, rms);
++    return 1;
++}
++
+ static bool ggml_cuda_inkling2_fuse_disabled() {
+     static const bool disabled = []() {
+         const char * v = getenv("GGML_CUDA_INKLING2_FUSE_DISABLE");
+@@ -3342,6 +3394,9 @@ static int ggml_cuda_try_fuse_inkling2(ggml_backend_cuda_context * cuda_ctx, ggm
+             if (int n = ggml_cuda_try_fuse_loop_ctrl(cuda_ctx, cgraph, i)) {
+                 return n;
+             }
++            if (int n = ggml_cuda_try_fuse_concat_rms_norm(cuda_ctx, cgraph, i)) {
++                return n;
++            }
+             return ggml_cuda_try_fuse_depth_mix(cuda_ctx, cgraph, i);
+         case GGML_OP_RMS_NORM:
+             if (int n = ggml_cuda_try_fuse_rms_norm_fwht64(cuda_ctx, cgraph, i)) {
+diff --git a/ggml/src/ggml-cuda/norm.cu b/ggml/src/ggml-cuda/norm.cu
+index 8b3a3f6f7..c2d2d5732 100644
+--- a/ggml/src/ggml-cuda/norm.cu
++++ b/ggml/src/ggml-cuda/norm.cu
+@@ -1925,3 +1925,82 @@ void ggml_cuda_op_rms_norm_fwht64_set_rows(ggml_backend_cuda_context & ctx, cons
+             GGML_ABORT("unsupported dst type in ggml_cuda_op_rms_norm_fwht64_set_rows");
+     }
+ }
++
++// ============================================================================
++// Phase 12C: Fused CONCAT(a, b, dim=1) -> RMS_NORM (prefill loop control)
++// Exact same block_size / float4 load / block_reduce order as rms_norm_f32<float, BS, 1, true>.
++// ============================================================================
++template <int block_size>
++static __global__ void concat_rms_norm_f32(
++        const float * __restrict__ x0,
++        const float * __restrict__ x1,
++        float       * __restrict__ dst,
++        const int ncols,
++        const int nchannels,
++        const int64_t s0_channel,
++        const int64_t s1_channel,
++        const float eps) {
++    ggml_cuda_pdl_lc();
++    const int row    = blockIdx.x; // 0 -> x0, 1 -> x1
++    const int tid    = threadIdx.x;
++    const int ncols4 = ncols / 4;
++
++    extern __shared__ float s_sum[];
++
++    ggml_cuda_pdl_sync();
++
++    for (int channel = blockIdx.y; channel < nchannels; channel += gridDim.y) {
++        const float * xc   = (row == 0) ? (x0 + channel * s0_channel) : (x1 + channel * s1_channel);
++        float       * dstc = dst + (channel * 2 + row) * ncols;
++
++        float4 xs = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
++        float tmp = 0.0f;
++        if (tid < ncols4) {
++            xs  = ((const float4 *) xc)[tid];
++            tmp = xs.x * xs.x + xs.y * xs.y + xs.z * xs.z + xs.w * xs.w;
++        }
++        tmp = block_reduce<block_reduce_method::SUM, block_size>(tmp, s_sum);
++        const float scale = rsqrtf(tmp / ncols + eps);
++        if (tid < ncols4) {
++            ((float4 *) dstc)[tid] = make_float4(scale * xs.x, scale * xs.y, scale * xs.z, scale * xs.w);
++        }
++        if constexpr (block_size > WARP_SIZE) {
++            __syncthreads();
++        }
++    }
++}
++
++void ggml_cuda_op_concat_rms_norm_f32(ggml_backend_cuda_context & ctx, const ggml_tensor * a, const ggml_tensor * b,
++        const ggml_tensor * rms_norm, ggml_tensor * dst) {
++    GGML_ASSERT(a->type == GGML_TYPE_F32 && b->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32);
++    const int ncols     = (int) a->ne[0];
++    const int nchannels = (int) a->ne[2];
++    const int n4        = ncols / 4;
++    GGML_ASSERT(ncols % 4 == 0 && n4 > 0 && n4 <= 1024);
++
++    const int64_t s0_channel = a->nb[2] / sizeof(float);
++    const int64_t s1_channel = b->nb[2] / sizeof(float);
++    const float eps          = ggml_get_op_params_f32(rms_norm, 0);
++
++    const dim3 grid(2, MIN(nchannels, UINT16_MAX), 1);
++    cudaStream_t stream = ctx.stream();
++
++    const float * x0_d = (const float *) a->data;
++    const float * x1_d = (const float *) b->data;
++    float       * d_d  = (float *) dst->data;
++
++#define CONCAT_RMS_LAUNCH(BS)     do {         const dim3 block(BS, 1, 1);         const ggml_cuda_kernel_launch_params lp(grid, block, (BS) > WARP_SIZE ? 32 * sizeof(float) : 0, stream);         ggml_cuda_kernel_launch(concat_rms_norm_f32<BS>, lp, x0_d, x1_d, d_d, ncols, nchannels, s0_channel, s1_channel, eps);     } while (0)
++
++    if (n4 <= 32) {
++        CONCAT_RMS_LAUNCH(32);
++    } else if (n4 <= 128) {
++        CONCAT_RMS_LAUNCH(128);
++    } else if (n4 <= 256) {
++        CONCAT_RMS_LAUNCH(256);
++    } else if (n4 <= 512) {
++        CONCAT_RMS_LAUNCH(512);
++    } else {
++        CONCAT_RMS_LAUNCH(1024);
++    }
++#undef CONCAT_RMS_LAUNCH
++}
+diff --git a/ggml/src/ggml-cuda/norm.cuh b/ggml/src/ggml-cuda/norm.cuh
+index bcdcfaf75..1bf0a2764 100644
+--- a/ggml/src/ggml-cuda/norm.cuh
++++ b/ggml/src/ggml-cuda/norm.cuh
+@@ -42,3 +42,7 @@ void ggml_cuda_op_l2_clip_fwht128_set_rows(ggml_backend_cuda_context & ctx, cons
+         const ggml_tensor * row_ids, ggml_tensor * dst);
+ void ggml_cuda_op_rms_norm_fwht64_set_rows(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * rms_norm,
+         const ggml_tensor * row_ids, ggml_tensor * dst);
++
++// Phase 12C: Fused CONCAT(a, b, dim=1) -> RMS_NORM for prefill loop control (-96 concat_cont dispatches, 100% bit-exact)
++void ggml_cuda_op_concat_rms_norm_f32(ggml_backend_cuda_context & ctx, const ggml_tensor * a, const ggml_tensor * b,
++        const ggml_tensor * rms_norm, ggml_tensor * dst);
+-- 
+2.43.0
+
