@@ -236,6 +236,22 @@ To resolve whether bounded `high (0.9)` gains come from **forced think-close** (
    - **GPQA-Diamond** jumped **`+33.33 pp`** over greedy `high`, **`+12.62 pp`** over `14K`-cap `high t=0.6`, and **`+5.55 pp`** over `minimal` to a new BAKI high of **`73.23%`** (`145/198`, `0.00%` truncation) while using **`2.32×` fewer tokens** and **`2.28×` less energy** than the `14K`-cap run.
 2. **Raising thinking temperature to `0.9` in a two-pass split is strictly dominated on Inkling 2 Mini:** Across both GPQA-Diamond (`-3.03 pp`) and IFEval (`-1.11 pp` strict / `-1.85 pp` loose), `temp=0.9` thinking added reasoning noise (especially on GPQA Chemistry: `62.4% -> 53.8%`), degraded DSpark draft acceptance (`-4.6 pp` on GPQA, `-4.3 pp` on IFEval), and increased GPU energy by `+11.5%–13.4%` due to lower Pass-2 KV cache hit rates (`10.9%–13.6%`) under 2-slot scheduling.
 
+### Automatic Two-Layer Production Integration on BAKI (Live-Verified 2026-12-07)
+
+To make these findings automatic for every Hermes and local client turn without touching Hermes core or immutable V12 binaries, both layers are now deployed and live-verified:
+
+1. **Layer 1 — Hermes Effort-Aware Request Middleware Plugin (`plugins/baki-inkling-budget/`, active in `~/.hermes/plugins/baki-inkling-budget/`):**
+   - Hooks into Hermes' official `llm_request` middleware (`apply_llm_request_middleware` in `agent/turn_api_request.py`), enabled via `hermes plugins enable baki-inkling-budget` (hot-reloaded by the gateway with zero restart).
+   - Scoped strictly to local Inkling 2 Mini routes (`inkling*` model or local `:8091` / `:18180` endpoints; non-Inkling providers untouched; explicit caller `reasoning_budget_tokens` preserved).
+   - Per-request automatic policy:
+     - **`minimal` / `low` / unset:** injects `reasoning_budget_tokens = 2048` + `reasoning_budget_message` (invisible on normal `186–756` tok turns; catches the `3–7%` runaway CoT clips).
+     - **`medium`:** injects `reasoning_budget_tokens = 2048`, lifts greedy `temperature == 0` -> `0.6, top_p = 0.95`, and enforces `max_tokens >= 3584`.
+     - **`high` / `xhigh` / `max`:** injects `reasoning_budget_tokens = 4096` (`2048` when OpenAI `tools` are attached so tool calls stay concise), lifts greedy `temperature == 0` -> `0.6, top_p = 0.95`, and enforces `max_tokens >= reasoning_budget_tokens + 1536` (`5632` for non-tool `high`).
+   - Verified with 5 Hermes `PluginManager` unit assertions + live end-to-end execution against V12 `llama-server` (`finish_reason="stop"`, `110.1 tok/s`, `53.5%` DSpark acceptance).
+2. **Layer 2 — Server-Side `llama-server` Safety-Net Backstop:**
+   - Added `REASONING_BUDGET="4096"` and `REASONING_BUDGET_MESSAGE=$'\nOkay, I have thought enough. Let me give my final answer clearly now.'` to BAKI's V12 `.env` profiles (`v12_profile_96k_b2048_ub1024_default.env`, `v12_profile_128k_b2048_ub1024_q8q4.env`, `v12_profile_64k_b2048_ub1024_desktop.env`), `eval_server.sh`, and the BAKI branch of `~/.local/share/hermes-inference-ui/run-model` (`--reasoning-budget 4096 --reasoning-budget-message ...`).
+   - Guarantees that even raw non-Hermes clients can never hang in an unbounded thought loop while still honoring per-request `reasoning_budget_tokens` overrides from Layer 1.
+
 ---
 
 ## 6. Reproducibility & Operational Guardrail Verification

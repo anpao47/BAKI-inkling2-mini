@@ -1,0 +1,49 @@
+name: baki-inkling-budget
+version: "0.1.0"
+manifest_version: 2
+description: >
+  Automatically enforces BAKI V12 empirically validated thinking-budget and
+  sampling guardrails for local Inkling 2 Mini routes via Hermes llm_request
+  middleware: injects native llama.cpp reasoning_budget_tokens +
+  reasoning_budget_message per reasoning_effort tier, guarantees answer-token
+  headroom in max_tokens, and upgrades greedy temperature=0 to 0.6/0.95 on
+  medium/high reasoning tiers to prevent thought-loop truncations.
+author: "BAKI-inkling2"
+tags:
+  - inkling2
+  - reasoning-budget
+  - llama-cpp
+  - middleware
+config_schema:
+  enabled:
+    type: bool
+    default: true
+    description: Enable automatic Inkling 2 Mini reasoning budget enforcement.
+  minimal_budget_tokens:
+    type: int
+    default: 2048
+    description: Safety-net thinking budget for minimal/low/unset effort tiers.
+  medium_budget_tokens:
+    type: int
+    default: 2048
+    description: Thinking budget for medium effort tier.
+  high_budget_tokens:
+    type: int
+    default: 4096
+    description: Thinking budget for high/xhigh/max effort tiers (non-tool turns).
+  high_tool_budget_tokens:
+    type: int
+    default: 2048
+    description: Thinking budget for high/xhigh/max effort turns with OpenAI tools attached.
+  answer_reserve_tokens:
+    type: int
+    default: 1536
+    description: Minimum token reserve above reasoning_budget_tokens when raising max_tokens.
+  guard_greedy_temperature:
+    type: bool
+    default: true
+    description: Lift temperature=0 to 0.6 (top_p=0.95) on medium/high/xhigh/max reasoning tiers.
+  reasoning_budget_message:
+    type: str
+    default: "\nOkay, I have thought enough. Let me give my final answer clearly now."
+    description: Closing cue injected by llama-server when reasoning_budget_tokens is exhausted.
