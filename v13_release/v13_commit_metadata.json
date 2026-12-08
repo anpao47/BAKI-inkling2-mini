@@ -1,0 +1,43 @@
+{
+  "release_id": "v13_rebased_gqa_fattn_mmq0spill_gfx1201",
+  "promoted_date": "2026-12-08",
+  "previous_promoted_v12_commit": "25cbf7eff86d7247110ded6dab23f74e9ab8ce87",
+  "upstream_base_commit": "ebbaef190",
+  "upstream_base_subject": "ui: merge near-duplicate components and hooks (#33983)",
+  "v13_base_commit": "c0a38399b",
+  "v13_commit": "0cedc1bbe7a4f6f2cc5ca62586e92323a223cc99",
+  "v13_tree": "f807719430b060dd0afc3a5aa68aa290d04f76b3",
+  "build_number": 218,
+  "build_host": "neon-bonsai-lab",
+  "target_gpu_arch": "gfx1201",
+  "toolchain_rocm": "TheRock 10.3.0a20261126",
+  "cmake_version": "4.5.1",
+  "transfer_bundle_sha256": "25ed751e995b51001c0a4ed959adc7e545b75ac990818fdb8a96b06cec1f8850",
+  "v13_commit_stack_on_ebbaef190": [
+    "080910c61 (PR-1: float4 vectorize cpy_f32, k_bin_bcast, situ_f32, moe_weighted_reduction_f32)",
+    "26feead4b (PR-2: RDNA 4 IQ2_S/IQ2_XS J=16 0-spill unroll2, MMVQ rpb=2/4/8, fast HIP IQ2/IQ3 sign negation)",
+    "6ff563767 (PR-3: RDNA 4 WMMA mmq-few for IQ3_S/IQ3_XXS/IQ2_XXS/IQ2_XS/IQ2_S with row-split MUL_MAT_ID)",
+    "25987fb8a (PR-4a: native on-the-fly Q8_0/Q4_0 and Q8_0/Q8_0 RDNA 4 WMMA FlashAttention decode)",
+    "f4b141a8a (PR-4b: fuse Inkling 2 prefill loop_ctrl apply ops and fold table-sinks into indexed-bias FlashAttention)",
+    "ca07199af (PR-4c: RDNA 4 WMMA indexed-bias FlashAttention and SWA native QKV decode)",
+    "23833dc28 (PR-5a: intra-pass Q8_1 activation quantization cache and fused RMS_NORM+MUL+Q8_1)",
+    "8ca8f33bf (PR-5b: Inkling 2 planar depth_mix, K16 rel-bias GEMM + PAD elision, fused loop_ctrl with async barrier init, FWHT norm fusions, short_conv prefill)",
+    "00973c116 (PR-6: fused KV l2_clip/rms_norm+FWHT+SET_ROWS, Q=1 depth_mix CONT elision, prefill CONCAT+RMS_NORM)",
+    "e0182be50 (integration: wire PR-4b folded query_sinks into PR-4c WMMA indexed-bias FlashAttention)",
+    "71a6b9212 + 101b9c24b (V10 10a1 multi-plan gallocr cache + FA sinks_3d alloc_dep aligned to ggml_flash_attn_ext_bias_is_indexed)",
+    "17db25c3d (V4 non-splitting prompt-end checkpointing LLAMA_SERVER_FAST_CHECKPOINT)",
+    "b2e8bb707 + c52b2792f (hardened workaround::func_args_not_string in common/chat.cpp + test-chat unit tests; eliminates HTTP 500 on malformed/truncated tool-call JSON)",
+    "c0a38399b (V13-base: restore planar_dm_resolve_ptr/elided hooks in loop_ctrl_apply_half, multi-add/mul, rms_norm fusions)",
+    "329e17723 (V13 13a / PR-7: RDNA 4 MMQ J=32 #pragma unroll 1 0-spill fix for IQ4_NL/IQ3_S/IQ3_XXS/IQ2_XXS/Q2_0)",
+    "0cedc1bbe (V13 13c / PR-8: RDNA 4 0-spill GQA-grouped multi-head flash_attn_ext_vec for Q8_0/Q4_0 & Q8_0/Q8_0, ncols2=2/3/4, n_kv>=2048)"
+  ],
+  "profiles": {
+    "daily_96k": "config/v13_profile_96k_b2048_ub1024_default.env",
+    "daily_96k_q8q8": "config/v13_profile_96k_b2048_ub1024_q8q8.env",
+    "desktop_64k": "config/v13_profile_64k_b2048_ub1024_desktop.env",
+    "long_128k_q8q8": "config/v13_profile_128k_b2048_ub512_q8q8.env",
+    "long_128k_q8q4": "config/v13_profile_128k_b2048_ub1024_q8q4.env"
+  },
+  "rollback_script": "scripts/rollback_daily_to_v12.sh",
+  "run_model_backup": "~/.local/share/hermes-inference-ui/run-model.v12.bak"
+}
