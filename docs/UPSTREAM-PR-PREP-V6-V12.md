@@ -1,0 +1,107 @@
+# Upstream `ggml-org/llama.cpp` PR Preparation Guide (V6–V12 RDNA 4 & Inkling 2 Series)
+
+**Prepared:** 2026-12-07  
+**Upstream Base Rebased On:** `ggml-org/llama.cpp` `origin/master` commit **`ebbaef190`** (`ui: merge near-duplicate components and hooks (#33983)`)  
+**Staging Repository (`neon-bonsai-lab`):** `~/workspace/upstream-pr-staging/llama.cpp` (completely isolated from frozen `inkling2-baki-starter-kit` and immutable V1–V12 releases)  
+**Hardware Validated On:** BAKI — `AMD Radeon RX 9070` (`gfx1201`, RDNA 4, `16,304 MiB` VRAM, ROCm `10.3.0a20261126`, `-DGGML_CUDA_FA_ALL_QUANTS=ON`)  
+**Public PR Status:** **PREPARED & VERIFIED LOCALLY — DO NOT OPEN PUBLIC PRs ON `ggml-org/llama.cpp` WITHOUT EXPLICIT USER SIGN-OFF.**
+
+---
+
+## 1. Executive Summary & Architecture of the Rebased Stack
+
+All V6–V12 kernel optimizations have been cleanly rebased onto current upstream `ggml-org/llama.cpp` (`ebbaef190`), stripped of BAKI-local debugging env vars, audited for non-HIP NVIDIA CUDA `#ifdef` safety, built on `neon-bonsai-lab` (`-j3`, `GGML_CUDA_FA_ALL_QUANTS=ON`), ELF-verified for **`0 B` register spill** (`llvm-readelf --notes` on `gfx1201`), SHA-256-verified on transfer to BAKI (`9/9 OK`), and verified on BAKI RX 9070 across **`27,484 / 27,484` `test-backend-ops` assertions (`100.0%` PASS, `0` failures)** plus canonical `llama-bench` (`-fa 1 -b 2048 -ub 1024 -ctk q8_0 -ctv q4_0 -t 6 -r 5`).
+
+### Upstream Divergence Resolutions vs. Original V6–V12 Plan
+Rebasing onto `ebbaef190` surfaced four clean upstream-alignment adjustments (superseding the preliminary table in [`docs/UPSTREAM-PR-PREP-V6-V7.md`](UPSTREAM-PR-PREP-V6-V7.md)):
+1. **PR-0 folded into PR-5b (`cudaMemsetAsync` barrier stream fix):** `loop_ctrl_get_barrier` does not exist on `origin/master` (it was introduced in V11 `762383ffb`). Folding `v12_phase12d_barrier_stream_fix.patch` directly into **PR-5b** ensures `loop_ctrl_fused_f32` lands upstream without ever introducing the `cudaStreamNonBlocking` first-launch stream race.
+2. **PR-4 split cleanly into standalone PR-4a + stacked PR-4b:** Upstream `fattn-mma-f16.cuh` does not yet carry V3's WMMA indexed-bias FlashAttention support (upstream `origin/master` routes `fattn_bias_indexed` to `fattn-tile.cuh`), whereas `v8_phase8c_native_qkv_fa.patch` applies standalone on `master` for standard `D=128` `Q8_0/Q4_0` and `Q8_0/Q8_0` KV decode. Splitting PR-4 into **PR-4a** (standalone native QKV FA decode) and **PR-4b** (stacked on PR-1, Inkling 2 `loop_ctrl` apply fusions + `fattn_bias_indexed` table-sinks fold) keeps both PRs atomic and immediately mergeable. *(Note: V3 WMMA indexed-bias FA + V10 `10c2` SWA native QKV FA can follow once upstream WMMA `bias_indexed` lands.)*
+3. **V10 `10a2` (`PAD` K16 elision) moved into PR-5b:** `v10_phase10a2_pad_k16_elision.patch` depends directly on `mul_mat_k16_f32` (`v9_phase9b3_k16_rel_bias_gemm.patch`), so co-locating them in **PR-5b** keeps **PR-3** (`mmq-few` WMMA IQ2/IQ3) 100% architecture-generic and independent of Inkling 2.
+4. **Rebased cleanly over recent upstream commits:** Preserved upstream `#33507` (`depth_mix` `float4`), `#33504` (`short_conv` state cell), `#33584` (`F8_E4M3` + 5-arg `ggml_cuda_should_use_mmq_few`), and `#33618` (`MUL_MAT_ID` `id == -1` skip with `dst` zeroing in `quantize_mmq_few_id_q8_1`).
+
+---
+
+## 2. Ordered PR Stack, ELF Verification & BAKI RX 9070 Benchmark Matrix
+
+All 9 bundles were built with identical CMake flags (`-DGGML_HIP=ON -DAMDGPU_TARGETS=gfx1201 -DGGML_CUDA_FA_ALL_QUANTS=ON -DCMAKE_BUILD_TYPE=Release`) and benchmarked on idle BAKI (`port_8091=CLOSED`, `57.14 MiB` VRAM) on `Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf` (`-ngl 999 -fa 1 -b 2048 -ub 1024 -ctk q8_0 -ctv q4_0 -t 6 -r 5`).
+
+| PR | Local Branch (`neon-bonsai-lab`) | Commit | Base | Diff (`files / + / -`) | `gfx1201` ELF VGPR / Spill | `test-backend-ops` (`ROCm0`) | `pp512 d=0` | `pp1024 d=0` | `tg128 d=0` | `pp1024 d=8192` | `tg128 d=8192` |
+|---|---|---|---|---|---:|---|---:|---:|---:|---:|---:|
+| **Base** | `upstream-master` | `ebbaef190` | `origin/master` | — | — | Reference | `1,783.4` | `2,056.3` | `60.71` | `1,529.8` | `58.77` |
+| **PR-1** | `pr1-prefill-vec4` | `5428b7671` | **`master`** *(standalone)* | `4` / `+365` / `-2` | `6–41` / **`0 B`** (`24/24`) | `CPY 286/286`, `ADD 180/180`, `SUB 148/148`, `MUL 149/149`, `DIV 148/148` | `1,842.8` (**`+3.33%`**) | `2,130.5` (**`+3.61%`**) | `60.75` (`+0.07%`) | `1,570.7` (**`+2.67%`**) | `58.74` (`-0.05%`) |
+| **PR-2** | `pr2-rdna4-mmvq-mmq-fastiq` | `8d6412c6a` | **`master`** *(standalone)* | `5` / `+201` / `-47` | `128` / **`0 B`** (`IQ2_S/XS J=16`) | `MUL_MAT 2877/2877`, `MUL_MAT_ID 1506/1506` | `1,808.3` (`+1.40%`) | `2,101.1` (**`+2.18%`**) | `61.89` (**`+1.94%`**) | `1,553.8` (`+1.57%`) | `59.81` (**`+1.77%`**) |
+| **PR-3** | `pr3-rdna4-wmma-mmq-few` | `e56258c16` | **PR-2** *(stacked)* | `3` / `+491` / `-73` | `101–196` / **`0 B`** (`36/36`) | `MUL_MAT 2877/2877`, `MUL_MAT_ID 1506/1506` | `1,810.7` *(see `pp5/pp8` below)* | `2,098.1` | `61.88` | `1,555.5` | `59.78` |
+| **PR-4a** | `pr4a-rdna4-native-qkv-fa` | `5be46f7df` | **`master`** *(standalone)* | `11` / `+302` / `-4` | `218–219` / **`0 B`** | `FLASH_ATTN_EXT 4485/4485` | `1,791.8` (`+0.47%`) | `2,060.2` (`+0.19%`) | `60.78` (`+0.12%`) | `1,538.0` (`+0.54%`) | `58.82` (`+0.09%`) |
+| **PR-4b** | `pr4b-inkling2-loopctrl-sinkfa` | `eb617face` | **PR-1** *(stacked)* | `6` / `+290` / `-5` | `10–20` / **`0 B`** | `FLASH_ATTN_EXT 4485/4485`, `SUB 148/148`, `ADD 180/180`, `MUL 149/149` | `1,902.0` (**`+6.65%`** vs master) | `2,211.4` (**`+7.54%`** vs master) | `62.23` (**`+2.50%`** vs master) | `1,613.1` (**`+5.45%`** vs master) | `60.03` (**`+2.14%`** vs master) |
+| **PR-5a** | `pr5a-q8-cache-rmsnorm-mul` | `4ad398cd4` | **`master`** *(standalone)* | `8` / `+883` / `-20` | `17–31` / **`0 B`** (`10/10`) | `RMS_NORM 121/121`, `MUL_MAT 2877/2877`, `MUL_MAT_ID 1506/1506` | `1,797.9` (`+0.81%`) | `2,071.6` (`+0.74%`) | `63.09` (**`+3.92%`**) | `1,539.1` (`+0.61%`) | `61.02` (**`+3.83%`**) |
+| **PR-5b** | `pr5b-inkling2-planar-k16-fused` | `63d0b80f7` | **PR-5a** *(stacked)* | `7` / `+1558` / `-79` | `14–91` / **`0 B`** | `MUL_MAT 2877/2877`, `RMS_NORM 121/121`, `L2_NORM 21/21`, `SSM_CONV 75/75` | `1,965.9` (**`+10.24%`** vs master) | `2,270.9` (**`+10.44%`** vs master) | `68.74` (**`+13.23%`** vs master) | `1,652.4` (**`+8.01%`** vs master) | `66.33` (**`+12.86%`** vs master) |
+| **PR-6** | `pr6-v12-kvfwht-copyelide-concatrms` | `6bb5881e5` | **PR-5b** *(stacked)* | `4` / `+762` / `-41` | `12–24` / **`0 B`** (`20/20`) | `SET_ROWS 212/212`, `RMS_NORM 121/121`, `L2_NORM 21/21`, `CONCAT 253/253` | `1,998.5` (**`+12.06%`** vs master) | `2,315.8` (**`+12.62%`** vs master) | `71.05` (**`+17.03%`** vs master) | `1,672.8` (**`+9.35%`** vs master) | `68.43` (**`+16.44%`** vs master) |
+
+### PR-3 Targeted Speculative-Batch (`mmq-few`, `ncols = 2..16`) Verification (`PR-2` vs `PR-3` on `ebbaef190`)
+Because `mmq-few` activates on small batches (`ncols = 2..16`, such as speculative verification or multi-slot decode) rather than `pp512` (`mmq`) or `tg128` (`mmvq`), we verified PR-3 directly on `pp5` and `pp8` (`-d 0,8192 -r 5`):
+
+| Test (`q8_0/q4_0`, `-fa 1`) | PR-2 (`8d6412c6a`) | **PR-3 (`e56258c16`)** | Gain (`PR-3` vs `PR-2`) |
+|---|---:|---:|---:|
+| `pp5 d=0` | `180.08 ± 4.26 tok/s` | **`194.11 ± 4.46 tok/s`** | **`+7.79%`** |
+| `pp8 d=0` | `244.69 ± 6.54 tok/s` | **`262.51 ± 2.84 tok/s`** | **`+7.28%`** |
+| `pp5 d=8192` | `168.78 ± 19.31 tok/s` | **`178.13 ± 21.63 tok/s`** | **`+5.54%`** |
+| `pp8 d=8192` | `249.40 ± 16.67 tok/s` | **`266.33 ± 16.87 tok/s`** | **`+6.79%`** |
+
+*(Note on PR-4a on Inkling 2 Mini vs. standard GQA models: On `origin/master`, Inkling 2 Mini's attention layers use `fattn_bias_indexed` which routes to `fattn-tile.cuh` until WMMA indexed-bias FA is upstreamed; PR-4a's `FLASH_ATTN_EXT` test suite (`4485/4485`) covers all `Q8_0/Q4_0` and `Q8_0/Q8_0` WMMA paths directly, and standard `D=128` GQA models (`Qwen3`/`Llama`/`Mistral`) hit PR-4a on every decode layer.)*
+
+---
+
+## 3. Recommended Submission Order & Ready-to-Use PR Descriptions
+
+Four PRs are **immediately standalone on `origin/master`** (`PR-1`, `PR-2`, `PR-4a`, `PR-5a`) and can be opened in parallel without waiting on stack merges; the remaining four stack cleanly on top (`PR-3` on `PR-2`, `PR-4b` on `PR-1`, `PR-5b` on `PR-5a`, `PR-6` on `PR-5b`).
+
+### PR-1 (Standalone on `master`): `cuda: float4 vectorize cpy_f32 (incl. strided1), k_bin_bcast, situ_f32, and moe_weighted_reduction_f32`
+- **Branch:** `pr1-prefill-vec4` (`5428b7671`) | **Files:** `binbcast.cu`, `cpy.cu`, `inkling2.cu`, `moe-weighted-reduction.cu`
+- **Summary:** Adds 16-byte aligned `float4` vectorized fast paths for 1D/ND `k_bin_bcast` (`n_fuse <= 1`), `cpy_f32_vec4` + zero-division coalesced `cpy_f32_strided1_to_cont_vec4`, `situ_f32_vec4`, and `moe_weighted_reduction_f32_vec4`.
+- **Verification:** `24/24` new kernels `6–41` VGPR / `0 B` spill on `gfx1201`; `test-backend-ops` (`CPY`, `ADD`, `SUB`, `MUL`, `DIV`) `100%` PASS (`911/911`); **`+3.61%` `pp1024 d=0`** and **`+2.67%` `pp1024 d=8192`** on RX 9070. Zero custom env vars.
+
+### PR-2 (Standalone on `master`): `cuda: RDNA 4 IQ2_S/IQ2_XS J=16 0-spill unroll2, MMVQ rpb=2/4/8, and fast HIP IQ2/IQ3 sign negation`
+- **Branch:** `pr2-rdna4-mmvq-mmq-fastiq` (`8d6412c6a`) | **Files:** `mmq-load-tiles.cuh`, `mmq-vec-dot.cuh`, `mmq.cuh`, `mmvq.cu`, `vecdotq.cuh`
+- **Summary:** Eliminates register spill on RDNA 4 `IQ2_XS`/`IQ2_S J=16` (`128` VGPR / `0 B` spill via `#pragma unroll 2`), tunes RDNA 4 `MMVQ` `rows_per_block` (`2`/`4`/`8`, including `IQ4_NL`), and replaces branchy/xor sign negation in HIP `IQ2`/`IQ3` `vecdotq` with fast `int2` sign-negation helpers (`#if defined(GGML_USE_HIP)` guarded). All BAKI-local env vars stripped.
+- **Verification:** `test-backend-ops` `MUL_MAT` (`2877/2877`) + `MUL_MAT_ID` (`1506/1506`) `100%` PASS; **`+2.18%` `pp1024 d=0`**, **`+1.94%` `tg128 d=0`**, **`+1.77%` `tg128 d=8192`** on RX 9070.
+
+### PR-3 (Stacked on PR-2): `cuda: RDNA 4 WMMA mmq-few for IQ3_S/IQ3_XXS/IQ2_XXS/IQ2_XS/IQ2_S with row-split MUL_MAT_ID`
+- **Branch:** `pr3-rdna4-wmma-mmq-few` (`e56258c16`) | **Files:** `mmq-few.cu`, `quantize.cu`, `quantize.cuh`
+- **Summary:** Adds RDNA 4 WMMA `mmq-few` support for `IQ3_S`, `IQ3_XXS`, `IQ2_XXS`, `IQ2_XS`, and `IQ2_S` with compile-time row-split `MUL_MAT_ID` (`0 B` LDS), cleanly preserving upstream `#33584` (`F8_E4M3` / `NVFP4`) and `#33618` (`id == -1` `dst` zeroing). All BAKI-local env vars stripped.
+- **Verification:** `36/36` `mul_mat_q_few_wmma` kernels `101–196` VGPR / `0 B` spill on `gfx1201`; `test-backend-ops` `MUL_MAT` (`2877/2877`) + `MUL_MAT_ID` (`1506/1506`) `100%` PASS; **`+7.79%` `pp5 d=0`**, **`+7.28%` `pp8 d=0`**, **`+5.54%` `pp5 d=8192`**, **`+6.79%` `pp8 d=8192`** over PR-2.
+
+### PR-4a (Standalone on `master`): `cuda: native on-the-fly Q8_0/Q4_0 and Q8_0/Q8_0 RDNA 4 WMMA FlashAttention decode`
+- **Branch:** `pr4a-rdna4-native-qkv-fa` (`5be46f7df`) | **Files:** `fattn-common.cuh`, `fattn-mma-f16.cuh`, `fattn.cu`, 8 `template-instances/fattn-mma-f16-instance-q8_0-{q4_0,q8_0}-d128-ncols2_*.cu`
+- **Summary:** Adds native on-the-fly dequantizing `Q8_0/Q4_0` and `Q8_0/Q8_0` `D=128` RDNA 4 WMMA FlashAttention decode instances (`ncols1=8, ncols2=1,2,4,8`), gated strictly under `#if defined(GGML_USE_HIP)` + `amd_wmma_available(cc) && GGML_CUDA_CC_IS_RDNA4(cc)`. BAKI env var stripped.
+- **Verification:** `218–219` VGPR / `0 B` spill on `gfx1201`; `test-backend-ops -o FLASH_ATTN_EXT` **`4485/4485` PASS**.
+
+### PR-4b (Stacked on PR-1): `cuda: fuse Inkling 2 prefill loop_ctrl apply ops and fold table-sinks into indexed-bias FlashAttention`
+- **Branch:** `pr4b-inkling2-loopctrl-sinkfa` (`eb617face`) | **Files:** `fattn-common.cuh`, `fattn.cu`, `fattn.cuh`, `fusion.cu`, `inkling2.cu`, `inkling2.cuh`
+- **Summary:** Fuses Inkling 2 prefill `TANH->MUL->SUB` (`loop_ctrl_forget_f32_vec4`) and `TANH->MUL->ADD` (`loop_ctrl_gain_f32_vec4`) and folds `GGML_OP_SUB(table, sinks)` directly into upstream `fattn_bias_indexed` (`ggml_flash_attn_ext_bias_is_indexed`) FlashAttention with alias/overlap safety checks and bit-exact HIP FMA guards.
+- **Verification:** `10–20` VGPR / `0 B` spill; `test-backend-ops` `FLASH_ATTN_EXT` (`4485/4485`) + `SUB`/`ADD`/`MUL` (`477/477`) `100%` PASS; **`+3.80%` `pp1024 d=0`** and **`+2.44%` `tg128 d=0`** over PR-1 (**`+7.54%` `pp1024 d=0`** over `master`).
+
+### PR-5a (Standalone on `master`): `cuda: intra-pass Q8_1 activation quantization cache and fused RMS_NORM+MUL+Q8_1`
+- **Branch:** `pr5a-q8-cache-rmsnorm-mul` (`4ad398cd4`) | **Files:** `fusion.cu`, `fusion.cuh`, `ggml-cuda.cu`, `mmq-few.cu`, `mmq.cu`, `mmvq.cu`, `norm.cu`, `norm.cuh`
+- **Summary:** Introduces an intra-pass `Q8_1` quantized activation cache eliminating redundant `quantize_row_q8_1` dispatches across shared-input `MUL_MAT`/`MUL_MAT_ID` projections (`Q/K/V`, `gate/up`, MoE experts) plus fused `RMS_NORM+MUL+Q8_1` (including the V12 12b non-`__restrict__` alias fix on `rms_norm_mul_q8_1_f32`). Updated cleanly for upstream's 5-arg `ggml_cuda_should_use_mmq_few`.
+- **Verification:** `10/10` new kernels `17–31` VGPR / `0 B` spill; `test-backend-ops` `RMS_NORM` (`121/121`) + `MUL_MAT` (`2877/2877`) + `MUL_MAT_ID` (`1506/1506`) `100%` PASS; **`+3.92%` `tg128 d=0`** and **`+3.83%` `tg128 d=8192`** standalone over `master`.
+
+### PR-5b (Stacked on PR-5a): `cuda: Inkling 2 planar depth_mix, K16 rel-bias GEMM + PAD elision, fused loop_ctrl (with async barrier init), FWHT norm fusions, and short_conv prefill`
+- **Branch:** `pr5b-inkling2-planar-k16-fused` (`63d0b80f7`) | **Files:** `fusion.cu`, `fusion.cuh`, `ggml-cuda.cu`, `inkling2.cu`, `inkling2.cuh`, `norm.cu`, `norm.cuh`
+- **Summary:** Adds Inkling 2 planar `depth_mix` fast path, `K=16` relative-bias GEMM + `PAD` K16 elision, fused `loop_ctrl` (**with V12 12d `cudaMemsetAsync(..., stream)` barrier-init stream-race fix folded in**), fused `RMS_NORM`/`L2_NORM` + `FWHT` kernels, and fused `short_conv` prefill (`#if defined(GGML_USE_HIP)` + `GGML_CUDA_CC_IS_RDNA4(cc)` guarded where RDNA4-specific).
+- **Verification:** All new kernels `14–91` VGPR / `0 B` spill; `test-backend-ops` `MUL_MAT` (`2877/2877`) + `RMS_NORM` (`121/121`) + `L2_NORM` (`21/21`) + `SSM_CONV` (`75/75`) `100%` PASS; **`+9.62%` `pp1024 d=0`** and **`+8.96%` `tg128 d=0`** over PR-5a (**`+10.44%` `pp1024`** / **`+13.23%` `tg128`** vs `master`).
+
+### PR-6 (Stacked on PR-5b): `cuda: fuse KV l2_clip/rms_norm+FWHT+SET_ROWS (Q8_0/Q4_0/F16), elide Q=1 depth_mix CONT, and fuse prefill CONCAT+RMS_NORM`
+- **Branch:** `pr6-v12-kvfwht-copyelide-concatrms` (`6bb5881e5`) | **Files:** `fusion.cu`, `norm.cu`, `norm.cuh`, `src/llama-graph.cpp`
+- **Summary:** Fuses KV `l2_clip`/`rms_norm + FWHT + SET_ROWS` directly into `Q8_0`/`Q4_0`/`F16` KV cache rows, elides `Q=1` `depth_mix` `CONT` copies, and fuses prefill `CONCAT + RMS_NORM` (cutting `-157` decode dispatches/step and `-259` prefill dispatches/pass on Inkling 2 Mini).
+- **Verification:** `20/20` new kernels `12–24` VGPR / `0 B` spill; `test-backend-ops` `SET_ROWS` (`212/212`) + `RMS_NORM` (`121/121`) + `L2_NORM` (`21/21`) + `CONCAT` (`253/253`) `100%` PASS; **`+1.98%` `pp1024 d=0`** and **`+3.36%` `tg128 d=0`** over PR-5b (**`+12.62%` `pp1024`** / **`+17.03%` `tg128`** vs `master`).
+
+---
+
+## 4. Hygiene & Sign-Off Checklist Before Pushing Upstream
+
+- [x] Rebased cleanly on `ggml-org/llama.cpp` `origin/master` (`ebbaef190`) in isolated staging clone (`neon-bonsai-lab:~/workspace/upstream-pr-staging/llama.cpp`).
+- [x] Zero `BAKI` / `LLAMA_BAKI` / temporary debug env vars in any PR branch (only optional `GGML_CUDA_INKLING2_FUSE_DISABLE` debug toggle in PR-5b/PR-6 — can be stripped in 1 minute if reviewers prefer).
+- [x] All HIP / RDNA 4 / WMMA paths guarded under `#if defined(GGML_USE_HIP)`, `#if defined(AMD_WMMA_AVAILABLE)`, and/or `GGML_CUDA_CC_IS_RDNA4(cc)`.
+- [x] `0 B` register spill verified via `llvm-readelf --notes` (`gfx1201`) on all new/modified kernels across all 8 PRs.
+- [x] `27,484 / 27,484` `test-backend-ops` assertions PASS (`100%`) + canonical `llama-bench` before/after measured on BAKI RX 9070.
+- [ ] **Awaiting explicit user sign-off** before pushing branches to a GitHub fork or opening public PRs against `ggml-org/llama.cpp`.
