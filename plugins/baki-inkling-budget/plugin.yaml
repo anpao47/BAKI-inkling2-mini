@@ -1,17 +1,19 @@
 name: baki-inkling-budget
-version: "0.1.0"
+version: "0.2.0"
 manifest_version: 2
 description: >
-  Automatically enforces BAKI V12 empirically validated thinking-budget and
-  sampling guardrails for local Inkling 2 Mini routes via Hermes llm_request
-  middleware: injects native llama.cpp reasoning_budget_tokens +
-  reasoning_budget_message per reasoning_effort tier, guarantees answer-token
-  headroom in max_tokens, and upgrades greedy temperature=0 to 0.6/0.95 on
-  medium/high reasoning tiers to prevent thought-loop truncations.
+  Automatically enforces BAKI empirically validated thinking-budget, sampling,
+  and optional coding-mode step-budget guardrails for local Inkling 2 Mini
+  routes via Hermes llm_request middleware: injects native llama.cpp
+  reasoning_budget_tokens + reasoning_budget_message per reasoning_effort tier,
+  guarantees answer-token headroom in max_tokens, upgrades greedy temperature=0
+  to 0.6/0.95 on medium/high tiers, and provides an opt-in coding step-budget
+  footer & edit nudge (Track 1 SWE-bench +26 pp / -68% empty_patch).
 author: "BAKI-inkling2"
 tags:
   - inkling2
   - reasoning-budget
+  - coding-scaffolding
   - llama-cpp
   - middleware
 config_schema:
@@ -47,3 +49,15 @@ config_schema:
     type: str
     default: "\nOkay, I have thought enough. Let me give my final answer clearly now."
     description: Closing cue injected by llama-server when reasoning_budget_tokens is exhausted.
+  coding_step_nudge_enabled:
+    type: bool
+    default: false
+    description: Opt-in coding-mode step-budget footer and edit nudge on multi-step tool loops (validated +26 pp on SWE-bench Verified).
+  coding_step_budget:
+    type: int
+    default: 28
+    description: "Target step budget displayed in the opt-in coding-mode footer ([Step k/N | remaining: R])."
+  coding_step_nudge_after:
+    type: int
+    default: 16
+    description: Step threshold at which to append the one-line edit nudge if no file-editing tool has run yet.

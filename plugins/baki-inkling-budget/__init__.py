@@ -24,6 +24,7 @@ HIGH_EFFORTS = frozenset({"high", "xhigh", "max", "ultra"})
 MEDIUM_EFFORTS = frozenset({"medium"})
 LOW_EFFORTS = frozenset({"minimal", "low"})
 DISABLED_EFFORTS = frozenset({"none", "off", "false"})
+EDIT_TOOL_HINTS = ("edit", "write", "patch", "replace", "create_file", "apply_diff")
 
 
 def _is_inkling_route(model: str, base_url: str) -> bool:
@@ -82,7 +83,69 @@ def _read_settings(ctx: Any) -> dict[str, Any]:
         "reasoning_budget_message": str(
             ctx.get_config("reasoning_budget_message", DEFAULT_BUDGET_MESSAGE)
         ),
+        "coding_step_nudge_enabled": bool(ctx.get_config("coding_step_nudge_enabled", False)),
+        "coding_step_budget": int(ctx.get_config("coding_step_budget", 28)),
+        "coding_step_nudge_after": int(ctx.get_config("coding_step_nudge_after", 16)),
     }
+
+
+def _apply_coding_step_nudge(
+    messages: Any,
+    *,
+    step_budget: int,
+    nudge_after: int,
+) -> tuple[list[dict[str, Any]], str] | None:
+    """Append compact step-budget footer (+ edit nudge if unedited) to ONLY the final tool message.
+
+    Never mutates prior messages so llama-server's KV prefix cache remains 100% intact.
+    """
+    if not isinstance(messages, list) or not messages:
+        return None
+    last = messages[-1]
+    if not isinstance(last, dict) or last.get("role") != "tool":
+        return None
+    last_content = last.get("content")
+    if not isinstance(last_content, str):
+        return None
+    if "[Step " in last_content and "remaining:" in last_content:
+        return None
+
+    # Count assistant tool-calling steps since the most recent user turn
+    last_user_idx = -1
+    for i, m in enumerate(messages):
+        if isinstance(m, dict) and m.get("role") == "user":
+            last_user_idx = i
+    window = messages[last_user_idx + 1 :]
+    step_idx = 0
+    has_edited = False
+    for m in window:
+        if not isinstance(m, dict):
+            continue
+        if m.get("role") == "assistant" and m.get("tool_calls"):
+            step_idx += 1
+            for tc in m.get("tool_calls") or []:
+                fn_name = str(((tc or {}).get("function") or {}).get("name") or "").lower()
+                if any(h in fn_name for h in EDIT_TOOL_HINTS):
+                    has_edited = True
+    if step_idx <= 0:
+        return None
+
+    budget = max(1, int(step_budget))
+    remaining = max(0, budget - step_idx)
+    footer = f"\n[Step {step_idx}/{budget} | remaining: {remaining}]"
+    tag = f"coding_step={step_idx}/{budget}"
+    if (not has_edited) and step_idx >= max(1, int(nudge_after)) and remaining > 0:
+        footer += (
+            f"\nYou have not edited any file yet and have {remaining} steps remaining — "
+            "pinpoint the root cause, apply a minimal edit, and run tests."
+        )
+        tag += ",edit_nudge"
+
+    new_messages = list(messages)
+    updated_last = dict(last)
+    updated_last["content"] = last_content + footer
+    new_messages[-1] = updated_last
+    return new_messages, tag
 
 
 def apply_inkling_budget_policy(
@@ -156,6 +219,18 @@ def apply_inkling_budget_policy(
                 changed = True
                 reasons.append(f"{tok_key}={cur_max}->{min_total}")
                 break
+
+    # 4. Opt-in coding-mode step-budget footer & edit nudge (Track 1 SWE-bench +26 pp)
+    if has_tools and settings.get("coding_step_nudge_enabled", False):
+        nudge_res = _apply_coding_step_nudge(
+            updated.get("messages"),
+            step_budget=int(settings.get("coding_step_budget", 28)),
+            nudge_after=int(settings.get("coding_step_nudge_after", 16)),
+        )
+        if nudge_res is not None:
+            updated["messages"], nudge_tag = nudge_res
+            changed = True
+            reasons.append(nudge_tag)
 
     if not changed:
         return None

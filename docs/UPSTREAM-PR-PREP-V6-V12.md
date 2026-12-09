@@ -116,6 +116,16 @@ Four PRs are **immediately standalone on `origin/master`** (`PR-1`, `PR-2`, `PR-
 - **Summary:** Hardens `workaround::func_args_not_string` so empty, truncated, or non-object JSON tool-call arguments from prior assistant turns normalize safely (`{}` or `{"_raw": ...}`) with `LOG_WRN` instead of throwing an uncaught `std::runtime_error` (`HTTP 500`) on `/v1/chat/completions`, plus unit test `test_inkling2_malformed_tool_args_fallback()`.
 - **Verification:** Full `test-chat` `100%` PASS; live HTTP smoke `5/5` PASS (`HTTP 200` on malformed/truncated tool arguments).
 
+### PR-9 (Stacked on PR-4a/PR-4c / V14 14a-v4): `cuda: RDNA 4 0-spill ncols1=5 ncols2=3 packed-16 WMMA FlashAttention (Q8_0/Q4_0 & Q8_0/Q8_0)`
+- **Commit (on `v14-opt`):** `e1e448dc7` (`v14_release/v14_opt_14a_rdna4_gqa3_wmma_fattn.patch`) | **Files (5, `+91 / -20`):** `fattn-common.cuh`, `fattn-mma-f16.cuh`, `fattn.cu`, plus 2 `template-instances/fattn-mma-f16-instance-q8_0-{q4_0,q8_0}-d128-ncols2_3.cu`
+- **Summary:** Packs `ncols1=5 × ncols2=3 = 15` into a single 16-column RDNA 4 WMMA tile `(64,2,32,64,64,64,1,true)` with bounds guards on lane/col 15 and `#pragma unroll 1/2` on `block_q4_0/q8_0` KV loads (`#if defined(GGML_USE_HIP)` + RDNA 4 guarded), avoiding the `ncols=32` (`8,4`) 53%-padding + `8 B`-spill path for `gqa_ratio = 3` speculative verify batches (`M = 5`).
+- **Verification:** `8/8` `<128,128,5,3>` kernels `213–254` VGPR / **`0 B` spill** on `gfx1201`; `test-backend-ops -b ROCm0 -o FLASH_ATTN_EXT` **`4485/4485` PASS**; direct `M=5` top-16 logprobs **bit-exact (`0.000000e+00` Δlp / KL)** vs `<8,4>` at `d=8.6K` and `d=64.8K`; live `rocprofv3 d=71K` target FA **`5.050 -> 4.138 ms` (`-18.1%`)**, draft FA **`0.411 -> 0.319 ms` (`-22.4%`)**, `llama-bench pp5 d=65536` **`+3.14%`** (`159.20 -> 164.20 tok/s`).
+
+### PR-10 (Standalone on `master` / V14 14b): `cuda: RDNA 4 small_k 1-warp 2-row 0-LDS mul_mat_vec_q`
+- **Commit (on `v14-opt`):** `aac067141` (`v14_release/v14_opt_14b_rdna4_mmvq_small_k.patch`) | **Files (1, `+41 / -20`):** `ggml/src/ggml-cuda/mmvq.cu`
+- **Summary:** Adds a 1-warp, 2-row, `0 B`-LDS `small_k` specialization for RDNA 4 (`#if defined(GGML_USE_HIP)` + `GGML_CUDA_CC_IS_RDNA4(cc)`) when `ncols_dst == 1 && nwarps > 1 && nrows_x % 2 == 0 && blocks_per_row_x <= 2 * blocks_per_iter_1warp`, eliding `__shared__` and `__syncthreads()` via `if constexpr (nwarps > 1)`. Fixes severe underutilization on small-`K` large-`N` `Q8_0` projections such as DSpark `markov_w2` (`256 × 200,058`).
+- **Verification:** **`0 B` spill, `0 B` LDS, `25` VGPRs** on `gfx1201`; `test-backend-ops -b ROCm0` `MUL_MAT 2877/2877` + `MUL_MAT_ID 1506/1506` PASS; cuts live `markov_w2` **`~8.4×`** (`2.134 -> 0.254 ms` at `d=71K`; `2.332 -> 0.268 ms` at `d=8K`) and live DSpark draft wall time by **`-32.0%`** (`6.275 -> 4.269 ms` at `d=8K`) / **`-29.7%`** (`6.481 -> 4.559 ms` at `d=71K`).
+
 ---
 
 ## 4. Hygiene & Sign-Off Checklist Before Pushing Upstream
@@ -123,6 +133,6 @@ Four PRs are **immediately standalone on `origin/master`** (`PR-1`, `PR-2`, `PR-
 - [x] Rebased cleanly on `ggml-org/llama.cpp` `origin/master` (`ebbaef190`) in isolated staging clone (`neon-bonsai-lab:~/workspace/upstream-pr-staging/llama.cpp`).
 - [x] Zero `BAKI` / `LLAMA_BAKI` / temporary debug env vars in any PR branch (only optional `GGML_CUDA_INKLING2_FUSE_DISABLE` debug toggle in PR-5b/PR-6 — can be stripped in 1 minute if reviewers prefer).
 - [x] All HIP / RDNA 4 / WMMA paths guarded under `#if defined(GGML_USE_HIP)`, `#if defined(AMD_WMMA_AVAILABLE)`, and/or `GGML_CUDA_CC_IS_RDNA4(cc)`.
-- [x] `0 B` register spill verified via `llvm-readelf --notes` (`gfx1201`) on all new/modified kernels across all 8 PRs.
-- [x] `27,484 / 27,484` `test-backend-ops` assertions PASS (`100%`) + canonical `llama-bench` before/after measured on BAKI RX 9070.
+- [x] `0 B` register spill verified via `llvm-readelf --notes` (`gfx1201`) on all new/modified kernels across all PRs (`PR-1..PR-10`).
+- [x] `100%` `test-backend-ops` (`27,484/27,484` on `PR-1..PR-6`, plus full re-verification on `PR-7..PR-10`) & `test-chat` PASS + canonical `llama-bench` and live `rocprofv3` before/after measured on BAKI RX 9070.
 - [ ] **Awaiting explicit user sign-off** before pushing branches to a GitHub fork or opening public PRs against `ggml-org/llama.cpp`.

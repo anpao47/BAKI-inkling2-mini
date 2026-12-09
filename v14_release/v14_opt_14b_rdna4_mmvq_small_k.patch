@@ -1,0 +1,117 @@
+From aac06714133b597762473a4b598d2e1859430145 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Wed, 9 Dec 2026 15:55:02 -0500
+Subject: [PATCH] cuda: RDNA 4 small_k 1-warp 2-row 0-LDS mul_mat_vec_q (fixes
+ DSpark markov_w2 8x speedup)
+
+
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index 796cc255b..65c7a81c3 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -534,6 +534,9 @@ static constexpr __host__ __device__ int calc_nwarps(ggml_type type, int ncols_d
+         // Types with complex vec_dot (Q3_K, IQ2_*, IQ3_*) regress due to register
+         // pressure and lookup table contention at higher thread counts.
+         if (ncols_dst == 1) {
++            if (small_k) {
++                return 1;
++            }
+             switch (type) {
+                 case GGML_TYPE_Q4_0:
+                 case GGML_TYPE_Q4_1:
+@@ -683,6 +686,9 @@ static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int
+         }
+     }
+     if (table_id == MMVQ_PARAMETERS_RDNA4) {
++        if (ncols_dst == 1 && small_k) {
++            return 2;
++        }
+         if (ncols_dst >= 2 && ncols_dst <= 8) {
+             return 2;
+         }
+@@ -904,27 +910,44 @@ static __global__ void mul_mat_vec_q(
+         }
+     }
+ 
+-    __shared__ float tmp_shared[nwarps-1 > 0 ? nwarps-1 : 1][ncols_dst][rows_per_cuda_block][warp_size];
+-    [[maybe_unused]] __shared__ float tmp_shared_gate[(has_fusion && (nwarps-1 > 0)) ? nwarps-1 : 1][ncols_dst][rows_per_cuda_block][warp_size];
++    if constexpr (nwarps > 1) {
++        __shared__ float tmp_shared[nwarps-1][ncols_dst][rows_per_cuda_block][warp_size];
++        [[maybe_unused]] __shared__ float tmp_shared_gate[has_fusion ? (nwarps-1) : 1][ncols_dst][rows_per_cuda_block][warp_size];
+ 
+-    if (threadIdx.y > 0) {
++        if (threadIdx.y > 0) {
++#pragma unroll
++            for (int j = 0; j < ncols_dst; ++j) {
++#pragma unroll
++                for (int i = 0; i < rows_per_cuda_block; ++i) {
++                    tmp_shared[threadIdx.y-1][j][i][threadIdx.x] = tmp[j][i];
++                    if constexpr (has_fusion) {
++                        if (use_gate) {
++                            tmp_shared_gate[threadIdx.y-1][j][i][threadIdx.x] = tmp_gate[j][i];
++                        }
++                    }
++                }
++            }
++        }
++        __syncthreads();
++        if (threadIdx.y > 0) {
++            return;
++        }
+ #pragma unroll
+         for (int j = 0; j < ncols_dst; ++j) {
+ #pragma unroll
+             for (int i = 0; i < rows_per_cuda_block; ++i) {
+-                tmp_shared[threadIdx.y-1][j][i][threadIdx.x] = tmp[j][i];
+-                if constexpr (has_fusion) {
+-                    if (use_gate) {
+-                        tmp_shared_gate[threadIdx.y-1][j][i][threadIdx.x] = tmp_gate[j][i];
++#pragma unroll
++                for (int l = 0; l < nwarps-1; ++l) {
++                    tmp[j][i] += tmp_shared[l][j][i][threadIdx.x];
++                    if constexpr (has_fusion) {
++                        if (use_gate) {
++                            tmp_gate[j][i] += tmp_shared_gate[l][j][i][threadIdx.x];
++                        }
+                     }
+                 }
+             }
+         }
+     }
+-    __syncthreads();
+-    if (threadIdx.y > 0) {
+-        return;
+-    }
+ 
+     dst += sample_dst*stride_sample_dst + channel_dst*stride_channel_dst + row0;
+ 
+@@ -933,15 +956,6 @@ static __global__ void mul_mat_vec_q(
+     for (int j = 0; j < ncols_dst; ++j) {
+ #pragma unroll
+         for (int i = 0; i < rows_per_cuda_block; ++i) {
+-#pragma unroll
+-            for (int l = 0; l < nwarps-1; ++l) {
+-                tmp[j][i] += tmp_shared[l][j][i][threadIdx.x];
+-                if constexpr (has_fusion) {
+-                    if (use_gate) {
+-                        tmp_gate[j][i] += tmp_shared_gate[l][j][i][threadIdx.x];
+-                    }
+-                }
+-            }
+ 
+             tmp[j][i] = i == 0 ? warp_reduce_sum<warp_size, true>(tmp[j][i]) : warp_reduce_sum<warp_size>(tmp[j][i]);
+             if constexpr (has_fusion) {
+@@ -1306,6 +1320,13 @@ static void mul_mat_vec_q_switch_ncols_dst(
+         const bool is_nvidia_turing_plus  = GGML_CUDA_CC_IS_NVIDIA(cc) && cc >= GGML_CUDA_CC_TURING;
+         const bool is_nvidia_pascal_older = GGML_CUDA_CC_IS_NVIDIA(cc) && cc < GGML_CUDA_CC_VOLTA;
+ 
++        if (GGML_CUDA_CC_IS_RDNA4(cc)) {
++            // On RDNA 4, ncols_dst=1 uses nwarps=8 for fast types; when K fits in <= 2 single-warp
++            // iterations (e.g., DSpark Markov head K=256), 6-7 of 8 warps would sit idle behind
++            // __syncthreads(). Switch to nwarps=1, rows_per_block=2 (0 barriers, 100% active lanes).
++            return ncols_dst == 1 && nwarps > 1 && (nrows_x % 2 == 0) &&
++                   blocks_per_row_x <= 2 * blocks_per_iter_1warp;
++        }
+         if (is_nvidia_turing_plus) {
+             if (ncols_dst == 1 &&
+                     std::find(iq_slow_turing.begin(), iq_slow_turing.end(), type) != iq_slow_turing.end()) {
