@@ -1,14 +1,15 @@
 name: baki-inkling-budget
-version: "0.2.0"
+version: "0.3.0"
 manifest_version: 2
 description: >
   Automatically enforces BAKI empirically validated thinking-budget, sampling,
-  and optional coding-mode step-budget guardrails for local Inkling 2 Mini
+  and auto-detected coding-mode step-budget guardrails for local Inkling 2 Mini
   routes via Hermes llm_request middleware: injects native llama.cpp
   reasoning_budget_tokens + reasoning_budget_message per reasoning_effort tier,
   guarantees answer-token headroom in max_tokens, upgrades greedy temperature=0
-  to 0.6/0.95 on medium/high tiers, and provides an opt-in coding step-budget
-  footer & edit nudge (Track 1 SWE-bench +26 pp / -68% empty_patch).
+  to 0.6/0.95 on medium/high tiers, and automatically activates prefix-cache-safe
+  two-stage coding step-budget nudging (40/16/26) only when coding/edit tools are
+  attached (Track 2 SWE-bench Verified 62.0% minimal / 72.0% two-tier).
 author: "BAKI-inkling2"
 tags:
   - inkling2
@@ -49,15 +50,23 @@ config_schema:
     type: str
     default: "\nOkay, I have thought enough. Let me give my final answer clearly now."
     description: Closing cue injected by llama-server when reasoning_budget_tokens is exhausted.
+  coding_step_nudge_mode:
+    type: str
+    default: "auto"
+    description: "Coding step-budget footer & two-stage edit nudge mode: 'auto' (activate only when coding/edit tools are attached), 'on' (any tool session), or 'off'."
   coding_step_nudge_enabled:
     type: bool
     default: false
-    description: Opt-in coding-mode step-budget footer and edit nudge on multi-step tool loops (validated +26 pp on SWE-bench Verified).
+    description: "Legacy v0.2.0 compatibility toggle (used only if coding_step_nudge_mode is unset)."
   coding_step_budget:
     type: int
-    default: 28
-    description: "Target step budget displayed in the opt-in coding-mode footer ([Step k/N | remaining: R])."
+    default: 40
+    description: "Target step budget displayed in the coding-mode footer ([Step k/N | remaining: R])."
   coding_step_nudge_after:
     type: int
     default: 16
-    description: Step threshold at which to append the one-line edit nudge if no file-editing tool has run yet.
+    description: First step threshold at which to append the edit nudge if no file-editing tool has run yet.
+  coding_step_urgent_after:
+    type: int
+    default: 26
+    description: Second (urgent) step threshold if still no file-editing tool has run (<= 0 disables urgent escalation).

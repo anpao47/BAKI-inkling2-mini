@@ -1,0 +1,179 @@
+From 1f49a4e6e21a4030d8699fd189ab62befca48dd8 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Wed, 9 Dec 2026 18:53:45 -0500
+Subject: [PATCH] cuda: 2-stage 0-spill multi-block argmax_f32 for large vocab
+ single/few-row reductions
+
+---
+ ggml/src/ggml-cuda/argmax.cu | 148 +++++++++++++++++++++++++++++++++++
+ 1 file changed, 148 insertions(+)
+
+diff --git a/ggml/src/ggml-cuda/argmax.cu b/ggml/src/ggml-cuda/argmax.cu
+index 9be901e56..29d8f7853 100644
+--- a/ggml/src/ggml-cuda/argmax.cu
++++ b/ggml/src/ggml-cuda/argmax.cu
+@@ -66,6 +66,140 @@ static __global__ void argmax_f32(const float * __restrict__ x, int32_t * __rest
+     }
+ }
+ 
++template<int BLOCK_SIZE>
++static __global__ void argmax_f32_stage1(
++        const float * __restrict__ x,
++        float * __restrict__ tmp_vals,
++        int32_t * __restrict__ tmp_idxs,
++        const int64_t ncols,
++        const int blocks_per_row) {
++    const int row       = blockIdx.x / blocks_per_row;
++    const int row_block = blockIdx.x % blocks_per_row;
++    const int tid       = threadIdx.x;
++
++    const int64_t chunk     = (ncols + blocks_per_row - 1) / blocks_per_row;
++    const int64_t col_begin = (int64_t) row_block * chunk;
++    const int64_t col_end   = min(col_begin + chunk, ncols);
++
++    const float * rowx = x + (int64_t) row * ncols;
++
++    float   maxval = -FLT_MAX;
++    int32_t argmax = -1;
++
++    for (int64_t col = col_begin + tid; col < col_end; col += BLOCK_SIZE) {
++        const float val = rowx[col];
++        if (val > maxval) {
++            maxval = val;
++            argmax = (int32_t) col;
++        }
++    }
++
++#pragma unroll
++    for (int offset = WARP_SIZE / 2; offset > 0; offset >>= 1) {
++        const float   val = ggml_cuda_shfl_xor(maxval, offset, WARP_SIZE);
++        const int32_t col = ggml_cuda_shfl_xor(argmax, offset, WARP_SIZE);
++        if (val > maxval || (val == maxval && col >= 0 && (argmax < 0 || col < argmax))) {
++            maxval = val;
++            argmax = col;
++        }
++    }
++
++    constexpr int n_warps = BLOCK_SIZE / WARP_SIZE;
++    const int lane_id = tid % WARP_SIZE;
++    const int warp_id = tid / WARP_SIZE;
++
++    __shared__ float   shared_maxval[n_warps];
++    __shared__ int32_t shared_argmax[n_warps];
++    if (lane_id == 0) {
++        shared_maxval[warp_id] = maxval;
++        shared_argmax[warp_id] = argmax;
++    }
++    __syncthreads();
++
++    if (warp_id == 0) {
++        maxval = lane_id < n_warps ? shared_maxval[lane_id] : -FLT_MAX;
++        argmax = lane_id < n_warps ? shared_argmax[lane_id] : -1;
++#pragma unroll
++        for (int offset = WARP_SIZE / 2; offset > 0; offset >>= 1) {
++            const float   val = ggml_cuda_shfl_xor(maxval, offset, WARP_SIZE);
++            const int32_t col = ggml_cuda_shfl_xor(argmax, offset, WARP_SIZE);
++            if (val > maxval || (val == maxval && col >= 0 && (argmax < 0 || col < argmax))) {
++                maxval = val;
++                argmax = col;
++            }
++        }
++        if (lane_id == 0) {
++            const size_t out_idx = (size_t) row * blocks_per_row + row_block;
++            tmp_vals[out_idx] = maxval;
++            tmp_idxs[out_idx] = argmax;
++        }
++    }
++}
++
++template<int BLOCK_SIZE>
++static __global__ void argmax_f32_stage2(
++        const float * __restrict__ tmp_vals,
++        const int32_t * __restrict__ tmp_idxs,
++        int32_t * __restrict__ dst,
++        const int blocks_per_row) {
++    const int row = blockIdx.x;
++    const int tid = threadIdx.x;
++
++    const float *   rvals = tmp_vals + (size_t) row * blocks_per_row;
++    const int32_t * ridxs = tmp_idxs + (size_t) row * blocks_per_row;
++
++    float   maxval = -FLT_MAX;
++    int32_t argmax = -1;
++    for (int i = tid; i < blocks_per_row; i += BLOCK_SIZE) {
++        const float   val = rvals[i];
++        const int32_t col = ridxs[i];
++        if (val > maxval || (val == maxval && col >= 0 && (argmax < 0 || col < argmax))) {
++            maxval = val;
++            argmax = col;
++        }
++    }
++
++#pragma unroll
++    for (int offset = WARP_SIZE / 2; offset > 0; offset >>= 1) {
++        const float   val = ggml_cuda_shfl_xor(maxval, offset, WARP_SIZE);
++        const int32_t col = ggml_cuda_shfl_xor(argmax, offset, WARP_SIZE);
++        if (val > maxval || (val == maxval && col >= 0 && (argmax < 0 || col < argmax))) {
++            maxval = val;
++            argmax = col;
++        }
++    }
++
++    constexpr int n_warps = BLOCK_SIZE / WARP_SIZE;
++    const int lane_id = tid % WARP_SIZE;
++    const int warp_id = tid / WARP_SIZE;
++    if constexpr (n_warps > 1) {
++        __shared__ float   shared_maxval[n_warps];
++        __shared__ int32_t shared_argmax[n_warps];
++        if (lane_id == 0) {
++            shared_maxval[warp_id] = maxval;
++            shared_argmax[warp_id] = argmax;
++        }
++        __syncthreads();
++        if (warp_id == 0) {
++            maxval = lane_id < n_warps ? shared_maxval[lane_id] : -FLT_MAX;
++            argmax = lane_id < n_warps ? shared_argmax[lane_id] : -1;
++#pragma unroll
++            for (int offset = WARP_SIZE / 2; offset > 0; offset >>= 1) {
++                const float   val = ggml_cuda_shfl_xor(maxval, offset, WARP_SIZE);
++                const int32_t col = ggml_cuda_shfl_xor(argmax, offset, WARP_SIZE);
++                if (val > maxval || (val == maxval && col >= 0 && (argmax < 0 || col < argmax))) {
++                    maxval = val;
++                    argmax = col;
++                }
++            }
++        }
++    }
++
++    if (warp_id == 0 && lane_id == 0) {
++        dst[row] = argmax;
++    }
++}
++
+ void ggml_cuda_argmax(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+     const ggml_tensor * src0 = dst->src[0];
+ 
+@@ -82,6 +216,20 @@ void ggml_cuda_argmax(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+ 
+     cudaStream_t stream = ctx.stream();
+ 
++    if (ne00 >= 16384 && nrows <= 16) {
++        constexpr int BLOCK_SIZE = 256;
++        const int blocks_per_row = (int) std::min<int64_t>((ne00 + 4095) / 4096, 64);
++        ggml_cuda_pool_alloc<float>   tmp_vals(ctx.pool(), (size_t) nrows * blocks_per_row);
++        ggml_cuda_pool_alloc<int32_t> tmp_idxs(ctx.pool(), (size_t) nrows * blocks_per_row);
++        argmax_f32_stage1<BLOCK_SIZE>
++            <<<(int) (nrows * blocks_per_row), BLOCK_SIZE, 0, stream>>>(
++                src0_d, tmp_vals.get(), tmp_idxs.get(), ne00, blocks_per_row);
++        argmax_f32_stage2<64>
++            <<<(int) nrows, 64, 0, stream>>>(
++                tmp_vals.get(), tmp_idxs.get(), dst_d, blocks_per_row);
++        return;
++    }
++
+     const int64_t num_blocks = nrows;
+     const int64_t num_threads = std::min<int64_t>(1024, (ne00 + WARP_SIZE - 1) / WARP_SIZE * WARP_SIZE);
+     const dim3 blocks_dim(num_threads, 1, 1);
+-- 
+2.43.0
+

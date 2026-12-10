@@ -126,6 +126,21 @@ Four PRs are **immediately standalone on `origin/master`** (`PR-1`, `PR-2`, `PR-
 - **Summary:** Adds a 1-warp, 2-row, `0 B`-LDS `small_k` specialization for RDNA 4 (`#if defined(GGML_USE_HIP)` + `GGML_CUDA_CC_IS_RDNA4(cc)`) when `ncols_dst == 1 && nwarps > 1 && nrows_x % 2 == 0 && blocks_per_row_x <= 2 * blocks_per_iter_1warp`, eliding `__shared__` and `__syncthreads()` via `if constexpr (nwarps > 1)`. Fixes severe underutilization on small-`K` large-`N` `Q8_0` projections such as DSpark `markov_w2` (`256 × 200,058`).
 - **Verification:** **`0 B` spill, `0 B` LDS, `25` VGPRs** on `gfx1201`; `test-backend-ops -b ROCm0` `MUL_MAT 2877/2877` + `MUL_MAT_ID 1506/1506` PASS; cuts live `markov_w2` **`~8.4×`** (`2.134 -> 0.254 ms` at `d=71K`; `2.332 -> 0.268 ms` at `d=8K`) and live DSpark draft wall time by **`-32.0%`** (`6.275 -> 4.269 ms` at `d=8K`) / **`-29.7%`** (`6.481 -> 4.559 ms` at `d=71K`).
 
+### PR-11 (Standalone on `master` / V15 15b): `cuda: 2-stage 0-spill in-register block radix top-k and parallel radix select`
+- **Commit (on `v15-opt`):** `c30b7c788` (`v15_release/v15_opt_15b_block_radix_topk.patch`) | **Files (1, `+322 / -6`):** `ggml/src/ggml-cuda/top-k.cu`
+- **Summary:** Replaces the 256-iteration single-thread serial scan in `top_k_radix_select` with a warp-parallel reverse prefix sum (`warp_prefix_inclusive_sum`), and adds a 2-stage (`1`-stage for `ncols <= 4096`) in-register/LDS block radix top-k (`BLOCK_SIZE=256, ITEMS=16, BLOCK_COLS=4096`) with ballot-based ascending-column gather (guaranteeing mathematically exact lowest-column tie-breaking) for `k <= 128`, `blocks_per_row <= 64`, `blocks_per_row * k <= 4096` when CUB `DeviceTopK` is unavailable (HIP/ROCm).
+- **Verification:** **`0 B` spill** (`60–61` VGPRs, `1096 B` LDS) on `gfx1201`; `test-backend-ops -b ROCm0 -o TOP_K` **`534/534` PASS**; **`4.19×` faster** at `[200000, 1], k=40` (`105.21 -> 25.11 µs`); cuts live `d=71K` DSpark `top_k` from `90` dispatches / `0.707 ms` to **`18` dispatches / `0.212 ms`** (`3.33×` faster GPU, `-72` dispatches/cycle).
+
+### PR-12 (Standalone on `master` / V15 15c-1): `cuda: 8-way batched-load bit-exact flash_attn_stream_k_fixup_uniform`
+- **Commit (on `v15-opt`):** `b7713cb5c` (`v15_release/v15_opt_15c1_batched_fattn_streamk_fixup.patch`) | **Files (1, `+33 / -3`):** `ggml/src/ggml-cuda/fattn-common.cuh`
+- **Summary:** Batches 8 independent partial-result (`dst_fixup_data`) and uniform metadata (`dst_fixup`) loads per iteration inside `flash_attn_stream_k_fixup_uniform` to hide L2/VRAM latency across high `blocks_per_tile` (`bpt = 35`) while reducing in exact sequential IEEE-754 order (`0.000000e+00` bit-exact).
+- **Verification:** **`0 B` spill** (`23` VGPRs, `83` SGPRs, `0 B` LDS) on `gfx1201`; `test-backend-ops -b ROCm0 -o FLASH_ATTN_EXT` **`4485/4485` PASS**; cuts live `d=71K` `<128,5,3>` stream-K fixup **`-36.4%`** (`0.497 -> 0.316 ms`) with `0.00000000` KLD & Δlp.
+
+### PR-13 (Standalone on `master` / V15 15d-1): `cuda: 2-stage 0-spill multi-block argmax_f32 for large vocab reductions`
+- **Commit (on `v15-opt`):** `1f49a4e6e` (`v15_release/v15_opt_15d1_multiblock_argmax.patch`) | **Files (1, `+148 / -0`):** `ggml/src/ggml-cuda/argmax.cu`
+- **Summary:** Adds a 2-stage multi-block `argmax_f32` (`blocks_per_row = min(64, ceil(ne00/4096))`, `BLOCK_SIZE=256` -> `stage2<64>`) with exact lowest-column tie-breaking when `ne00 >= 16384 && nrows <= 16`, parallelizing single/few-row large-vocab argmax across up to 64 CUs instead of 1 CU.
+- **Verification:** **`0 B` spill** (`8–10` VGPRs, `16–64 B` LDS) on `gfx1201`; `test-backend-ops -b ROCm0 -o ARGMAX` **`7/7` PASS**; cuts live DSpark vocab-200K `argmax` **`> 5×`** (`0.150 ms -> < 0.030 ms`).
+
 ---
 
 ## 4. Hygiene & Sign-Off Checklist Before Pushing Upstream
@@ -133,6 +148,6 @@ Four PRs are **immediately standalone on `origin/master`** (`PR-1`, `PR-2`, `PR-
 - [x] Rebased cleanly on `ggml-org/llama.cpp` `origin/master` (`ebbaef190`) in isolated staging clone (`neon-bonsai-lab:~/workspace/upstream-pr-staging/llama.cpp`).
 - [x] Zero `BAKI` / `LLAMA_BAKI` / temporary debug env vars in any PR branch (only optional `GGML_CUDA_INKLING2_FUSE_DISABLE` debug toggle in PR-5b/PR-6 — can be stripped in 1 minute if reviewers prefer).
 - [x] All HIP / RDNA 4 / WMMA paths guarded under `#if defined(GGML_USE_HIP)`, `#if defined(AMD_WMMA_AVAILABLE)`, and/or `GGML_CUDA_CC_IS_RDNA4(cc)`.
-- [x] `0 B` register spill verified via `llvm-readelf --notes` (`gfx1201`) on all new/modified kernels across all PRs (`PR-1..PR-10`).
-- [x] `100%` `test-backend-ops` (`27,484/27,484` on `PR-1..PR-6`, plus full re-verification on `PR-7..PR-10`) & `test-chat` PASS + canonical `llama-bench` and live `rocprofv3` before/after measured on BAKI RX 9070.
+- [x] `0 B` register spill verified via `llvm-readelf --notes` (`gfx1201`) on all new/modified kernels across all PRs (`PR-1..PR-13`).
+- [x] `100%` `test-backend-ops` (`27,484/27,484` on `PR-1..PR-6`, plus full re-verification on `PR-7..PR-13`) & `test-chat` PASS + canonical `llama-bench` and live `rocprofv3` before/after measured on BAKI RX 9070.
 - [ ] **Awaiting explicit user sign-off** before pushing branches to a GitHub fork or opening public PRs against `ggml-org/llama.cpp`.

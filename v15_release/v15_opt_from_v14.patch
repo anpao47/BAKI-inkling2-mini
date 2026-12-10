@@ -1,0 +1,573 @@
+diff --git a/ggml/src/ggml-cuda/argmax.cu b/ggml/src/ggml-cuda/argmax.cu
+index 9be901e56..29d8f7853 100644
+--- a/ggml/src/ggml-cuda/argmax.cu
++++ b/ggml/src/ggml-cuda/argmax.cu
+@@ -66,6 +66,140 @@ static __global__ void argmax_f32(const float * __restrict__ x, int32_t * __rest
+     }
+ }
+ 
++template<int BLOCK_SIZE>
++static __global__ void argmax_f32_stage1(
++        const float * __restrict__ x,
++        float * __restrict__ tmp_vals,
++        int32_t * __restrict__ tmp_idxs,
++        const int64_t ncols,
++        const int blocks_per_row) {
++    const int row       = blockIdx.x / blocks_per_row;
++    const int row_block = blockIdx.x % blocks_per_row;
++    const int tid       = threadIdx.x;
++
++    const int64_t chunk     = (ncols + blocks_per_row - 1) / blocks_per_row;
++    const int64_t col_begin = (int64_t) row_block * chunk;
++    const int64_t col_end   = min(col_begin + chunk, ncols);
++
++    const float * rowx = x + (int64_t) row * ncols;
++
++    float   maxval = -FLT_MAX;
++    int32_t argmax = -1;
++
++    for (int64_t col = col_begin + tid; col < col_end; col += BLOCK_SIZE) {
++        const float val = rowx[col];
++        if (val > maxval) {
++            maxval = val;
++            argmax = (int32_t) col;
++        }
++    }
++
++#pragma unroll
++    for (int offset = WARP_SIZE / 2; offset > 0; offset >>= 1) {
++        const float   val = ggml_cuda_shfl_xor(maxval, offset, WARP_SIZE);
++        const int32_t col = ggml_cuda_shfl_xor(argmax, offset, WARP_SIZE);
++        if (val > maxval || (val == maxval && col >= 0 && (argmax < 0 || col < argmax))) {
++            maxval = val;
++            argmax = col;
++        }
++    }
++
++    constexpr int n_warps = BLOCK_SIZE / WARP_SIZE;
++    const int lane_id = tid % WARP_SIZE;
++    const int warp_id = tid / WARP_SIZE;
++
++    __shared__ float   shared_maxval[n_warps];
++    __shared__ int32_t shared_argmax[n_warps];
++    if (lane_id == 0) {
++        shared_maxval[warp_id] = maxval;
++        shared_argmax[warp_id] = argmax;
++    }
++    __syncthreads();
++
++    if (warp_id == 0) {
++        maxval = lane_id < n_warps ? shared_maxval[lane_id] : -FLT_MAX;
++        argmax = lane_id < n_warps ? shared_argmax[lane_id] : -1;
++#pragma unroll
++        for (int offset = WARP_SIZE / 2; offset > 0; offset >>= 1) {
++            const float   val = ggml_cuda_shfl_xor(maxval, offset, WARP_SIZE);
++            const int32_t col = ggml_cuda_shfl_xor(argmax, offset, WARP_SIZE);
++            if (val > maxval || (val == maxval && col >= 0 && (argmax < 0 || col < argmax))) {
++                maxval = val;
++                argmax = col;
++            }
++        }
++        if (lane_id == 0) {
++            const size_t out_idx = (size_t) row * blocks_per_row + row_block;
++            tmp_vals[out_idx] = maxval;
++            tmp_idxs[out_idx] = argmax;
++        }
++    }
++}
++
++template<int BLOCK_SIZE>
++static __global__ void argmax_f32_stage2(
++        const float * __restrict__ tmp_vals,
++        const int32_t * __restrict__ tmp_idxs,
++        int32_t * __restrict__ dst,
++        const int blocks_per_row) {
++    const int row = blockIdx.x;
++    const int tid = threadIdx.x;
++
++    const float *   rvals = tmp_vals + (size_t) row * blocks_per_row;
++    const int32_t * ridxs = tmp_idxs + (size_t) row * blocks_per_row;
++
++    float   maxval = -FLT_MAX;
++    int32_t argmax = -1;
++    for (int i = tid; i < blocks_per_row; i += BLOCK_SIZE) {
++        const float   val = rvals[i];
++        const int32_t col = ridxs[i];
++        if (val > maxval || (val == maxval && col >= 0 && (argmax < 0 || col < argmax))) {
++            maxval = val;
++            argmax = col;
++        }
++    }
++
++#pragma unroll
++    for (int offset = WARP_SIZE / 2; offset > 0; offset >>= 1) {
++        const float   val = ggml_cuda_shfl_xor(maxval, offset, WARP_SIZE);
++        const int32_t col = ggml_cuda_shfl_xor(argmax, offset, WARP_SIZE);
++        if (val > maxval || (val == maxval && col >= 0 && (argmax < 0 || col < argmax))) {
++            maxval = val;
++            argmax = col;
++        }
++    }
++
++    constexpr int n_warps = BLOCK_SIZE / WARP_SIZE;
++    const int lane_id = tid % WARP_SIZE;
++    const int warp_id = tid / WARP_SIZE;
++    if constexpr (n_warps > 1) {
++        __shared__ float   shared_maxval[n_warps];
++        __shared__ int32_t shared_argmax[n_warps];
++        if (lane_id == 0) {
++            shared_maxval[warp_id] = maxval;
++            shared_argmax[warp_id] = argmax;
++        }
++        __syncthreads();
++        if (warp_id == 0) {
++            maxval = lane_id < n_warps ? shared_maxval[lane_id] : -FLT_MAX;
++            argmax = lane_id < n_warps ? shared_argmax[lane_id] : -1;
++#pragma unroll
++            for (int offset = WARP_SIZE / 2; offset > 0; offset >>= 1) {
++                const float   val = ggml_cuda_shfl_xor(maxval, offset, WARP_SIZE);
++                const int32_t col = ggml_cuda_shfl_xor(argmax, offset, WARP_SIZE);
++                if (val > maxval || (val == maxval && col >= 0 && (argmax < 0 || col < argmax))) {
++                    maxval = val;
++                    argmax = col;
++                }
++            }
++        }
++    }
++
++    if (warp_id == 0 && lane_id == 0) {
++        dst[row] = argmax;
++    }
++}
++
+ void ggml_cuda_argmax(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+     const ggml_tensor * src0 = dst->src[0];
+ 
+@@ -82,6 +216,20 @@ void ggml_cuda_argmax(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+ 
+     cudaStream_t stream = ctx.stream();
+ 
++    if (ne00 >= 16384 && nrows <= 16) {
++        constexpr int BLOCK_SIZE = 256;
++        const int blocks_per_row = (int) std::min<int64_t>((ne00 + 4095) / 4096, 64);
++        ggml_cuda_pool_alloc<float>   tmp_vals(ctx.pool(), (size_t) nrows * blocks_per_row);
++        ggml_cuda_pool_alloc<int32_t> tmp_idxs(ctx.pool(), (size_t) nrows * blocks_per_row);
++        argmax_f32_stage1<BLOCK_SIZE>
++            <<<(int) (nrows * blocks_per_row), BLOCK_SIZE, 0, stream>>>(
++                src0_d, tmp_vals.get(), tmp_idxs.get(), ne00, blocks_per_row);
++        argmax_f32_stage2<64>
++            <<<(int) nrows, 64, 0, stream>>>(
++                tmp_vals.get(), tmp_idxs.get(), dst_d, blocks_per_row);
++        return;
++    }
++
+     const int64_t num_blocks = nrows;
+     const int64_t num_threads = std::min<int64_t>(1024, (ne00 + WARP_SIZE - 1) / WARP_SIZE * WARP_SIZE);
+     const dim3 blocks_dim(num_threads, 1, 1);
+diff --git a/ggml/src/ggml-cuda/fattn-common.cuh b/ggml/src/ggml-cuda/fattn-common.cuh
+index b64e294e5..b393a86d2 100644
+--- a/ggml/src/ggml-cuda/fattn-common.cuh
++++ b/ggml/src/ggml-cuda/fattn-common.cuh
+@@ -1290,10 +1290,40 @@ static __global__ void flash_attn_stream_k_fixup_uniform(
+     }
+ 
+     // Combine with all previous blocks in this tile.
+-    for (int bidx = b_last - 1; bidx >= b_first; --bidx) {
+-        const float dst_add = dst_fixup_data[bidx*ncols*D + jc*D + tid];
++    // Batch global loads (8-way) to hide L2/VRAM latency while preserving exact sequential reduction order.
++    const int stride_data = ncols * D;
++    const float * fixup_col = dst_fixup_data + jc*D + tid;
++    int bidx = b_last - 1;
++    for (; bidx >= b_first + 7; bidx -= 8) {
++        float  add_buf[8];
++        float2 tmp_buf[8];
++#pragma unroll
++        for (int u = 0; u < 8; ++u) {
++            add_buf[u] = fixup_col[(bidx - u)*stride_data];
++            tmp_buf[u] = dst_fixup[(nblocks_stream_k + bidx - u)*ncols + jc];
++        }
++#pragma unroll
++        for (int u = 0; u < 8; ++u) {
++            const float  dst_add = add_buf[u];
++            const float2 tmp     = tmp_buf[u];
++
++            const float max_val_new = fmaxf(max_val, tmp.x);
+ 
+-        const float2 tmp = dst_fixup[(nblocks_stream_k + bidx)*ncols + jc];
++            const float diff_val = max_val - max_val_new;
++            const float diff_add = tmp.x   - max_val_new;
++
++            const float scale_val = diff_val >= SOFTMAX_FTZ_THRESHOLD ? expf(diff_val) : 0.0f;
++            const float scale_add = diff_add >= SOFTMAX_FTZ_THRESHOLD ? expf(diff_add) : 0.0f;
++
++            dst_val = scale_val*dst_val + scale_add*dst_add;
++            rowsum  = scale_val*rowsum  + scale_add*tmp.y;
++
++            max_val = max_val_new;
++        }
++    }
++    for (; bidx >= b_first; --bidx) {
++        const float  dst_add = fixup_col[bidx*stride_data];
++        const float2 tmp     = dst_fixup[(nblocks_stream_k + bidx)*ncols + jc];
+ 
+         const float max_val_new = fmaxf(max_val, tmp.x);
+ 
+diff --git a/ggml/src/ggml-cuda/top-k.cu b/ggml/src/ggml-cuda/top-k.cu
+index 2639a664d..8d6ab9f01 100644
+--- a/ggml/src/ggml-cuda/top-k.cu
++++ b/ggml/src/ggml-cuda/top-k.cu
+@@ -139,6 +139,86 @@ static __global__ void top_k_radix_histogram(
+     block_histograms[histogram_offset + tid] = histogram[tid];
+ }
+ 
++template<int BLOCK_SIZE, int NBINS>
++static __device__ __forceinline__ void top_k_radix_select_bin_block(
++        const int * __restrict__ histogram,
++        int rank,
++        int & out_bin,
++        int & out_rank) {
++    static_assert(BLOCK_SIZE == NBINS, "BLOCK_SIZE must equal NBINS");
++    constexpr int warp_size = ggml_cuda_get_physical_warp_size();
++    constexpr int nwarps    = BLOCK_SIZE / warp_size;
++
++    const int tid  = threadIdx.x;
++    const int lane = tid % warp_size;
++    const int warp = tid / warp_size;
++
++    __shared__ int warp_totals[nwarps];
++    __shared__ int s_res[2];
++
++    const int c      = histogram[NBINS - 1 - tid];
++    const int w_incl = warp_prefix_inclusive_sum<int, warp_size>(c);
++    if (lane == warp_size - 1) {
++        warp_totals[warp] = w_incl;
++    }
++    __syncthreads();
++
++    if (warp == 0) {
++        const int wt = lane < nwarps ? warp_totals[lane] : 0;
++        const int ws = warp_prefix_inclusive_sum<int, warp_size>(wt);
++        if (lane < nwarps) {
++            warp_totals[lane] = ws - wt;
++        }
++    }
++    __syncthreads();
++
++    const int incl = w_incl + warp_totals[warp];
++    const int excl = incl - c;
++    if (excl < rank && incl >= rank) {
++        s_res[0] = NBINS - 1 - tid;
++        s_res[1] = rank - excl;
++    }
++    __syncthreads();
++
++    out_bin  = s_res[0];
++    out_rank = s_res[1];
++}
++
++template<int BLOCK_SIZE>
++static __device__ __forceinline__ int top_k_block_ballot_rank(
++        bool pred,
++        int * __restrict__ warp_counts,
++        int & total_out) {
++    constexpr int warp_size = ggml_cuda_get_physical_warp_size();
++    constexpr int nwarps    = BLOCK_SIZE / warp_size;
++
++    const int lane = threadIdx.x % warp_size;
++    const int warp = threadIdx.x / warp_size;
++
++    const ggml_cuda_thread_mask_t mask = ggml_cuda_ballot(pred);
++    const int lane_excl = ggml_cuda_popc(mask & (((ggml_cuda_thread_mask_t) 1 << lane) - 1));
++    const int w_cnt     = ggml_cuda_popc(mask);
++
++    if (lane == 0) {
++        warp_counts[warp] = w_cnt;
++    }
++    __syncthreads();
++
++    int w_off = 0;
++    int tot   = 0;
++#pragma unroll
++    for (int w = 0; w < nwarps; ++w) {
++        if (w < warp) {
++            w_off += warp_counts[w];
++        }
++        tot += warp_counts[w];
++    }
++    __syncthreads();
++
++    total_out = tot;
++    return w_off + lane_excl;
++}
++
+ template<int BLOCK_SIZE, int RADIX_BITS>
+ static __global__ void top_k_radix_select(
+         const int * __restrict__ block_histograms,
+@@ -159,18 +239,243 @@ static __global__ void top_k_radix_select(
+     histogram[tid] = count;
+     __syncthreads();
+ 
++    top_k_radix_state state = states[row];
++    int bin      = 0;
++    int new_rank = state.rank;
++    top_k_radix_select_bin_block<BLOCK_SIZE, NBINS>(histogram, state.rank, bin, new_rank);
++
+     if (tid == 0) {
+-        top_k_radix_state state = states[row];
+-        int bin = NBINS - 1;
+-        while (bin > 0 && histogram[bin] < state.rank) {
+-            state.rank -= histogram[bin--];
+-        }
+-        state.prefix |= (uint32_t) bin << shift;
++        state.rank         = new_rank;
++        state.prefix      |= (uint32_t) bin << shift;
+         state.prefix_mask |= (uint32_t) (NBINS - 1) << shift;
+         states[row] = state;
+     }
+ }
+ 
++template<int BLOCK_SIZE, int ITEMS, bool SINGLE_PASS>
++static __global__ void top_k_block_radix_stage1(
++        const float * __restrict__ src,
++        uint32_t * __restrict__ cand_keys,
++        int * __restrict__ cand_idxs,
++        int * __restrict__ dst,
++        int ncols,
++        int k,
++        int blocks_per_row) {
++    constexpr int BLOCK_COLS = BLOCK_SIZE * ITEMS;
++    constexpr int NBINS      = 256;
++    constexpr int warp_size  = ggml_cuda_get_physical_warp_size();
++    constexpr int nwarps     = BLOCK_SIZE / warp_size;
++
++    const int row       = SINGLE_PASS ? blockIdx.x : (blockIdx.x / blocks_per_row);
++    const int row_block = SINGLE_PASS ? 0 : (blockIdx.x % blocks_per_row);
++    const int tid       = threadIdx.x;
++
++    const float * row_src = src + (size_t) row * ncols;
++    const int64_t col_begin = (int64_t) row_block * BLOCK_COLS;
++    const int64_t col_end   = min(col_begin + BLOCK_COLS, (int64_t) ncols);
++    const int     n_valid   = (int) (col_end - col_begin);
++
++    if (n_valid <= k) {
++        if constexpr (SINGLE_PASS) {
++            int * row_dst = dst + (size_t) row * k;
++            for (int j = tid; j < n_valid; j += BLOCK_SIZE) {
++                row_dst[j] = (int) (col_begin + j);
++            }
++        } else {
++            const size_t out_off = ((size_t) row * blocks_per_row + row_block) * k;
++            for (int j = tid; j < k; j += BLOCK_SIZE) {
++                if (j < n_valid) {
++                    cand_keys[out_off + j] = top_k_float_to_ordered(row_src[col_begin + j]);
++                    cand_idxs[out_off + j] = (int) (col_begin + j);
++                } else {
++                    cand_keys[out_off + j] = 0;
++                    cand_idxs[out_off + j] = -1;
++                }
++            }
++        }
++        return;
++    }
++
++    uint32_t keys[ITEMS];
++#pragma unroll
++    for (int m = 0; m < ITEMS; ++m) {
++        const int64_t col = col_begin + m * BLOCK_SIZE + tid;
++        keys[m] = col < col_end ? top_k_float_to_ordered(row_src[col]) : 0u;
++    }
++
++    __shared__ int histogram[NBINS];
++    __shared__ int warp_counts[nwarps];
++
++    uint32_t prefix      = 0u;
++    uint32_t prefix_mask = 0u;
++    int      rank        = k;
++
++#pragma unroll
++    for (int shift = 24; shift >= 0; shift -= 8) {
++        histogram[tid] = 0;
++        __syncthreads();
++
++#pragma unroll
++        for (int m = 0; m < ITEMS; ++m) {
++            const int64_t col = col_begin + m * BLOCK_SIZE + tid;
++            if (col < col_end && (keys[m] & prefix_mask) == prefix) {
++                atomicAdd(&histogram[(keys[m] >> shift) & 0xFFu], 1);
++            }
++        }
++        __syncthreads();
++
++        int bin = 0;
++        top_k_radix_select_bin_block<BLOCK_SIZE, NBINS>(histogram, rank, bin, rank);
++        prefix      |= (uint32_t) bin << shift;
++        prefix_mask |= 0xFFu << shift;
++    }
++
++    const uint32_t threshold = prefix;
++    const int      tie_rank  = rank;
++
++    int eq_seen  = 0;
++    int out_base = 0;
++    const size_t out_off = SINGLE_PASS ? ((size_t) row * k) : (((size_t) row * blocks_per_row + row_block) * k);
++
++#pragma unroll
++    for (int m = 0; m < ITEMS; ++m) {
++        const int64_t col   = col_begin + m * BLOCK_SIZE + tid;
++        const bool    valid = col < col_end;
++        const bool    is_gt = valid && (keys[m] > threshold);
++        const bool    is_eq = valid && (keys[m] == threshold);
++
++        int eq_tot = 0;
++        const int eq_pos = eq_seen + top_k_block_ballot_rank<BLOCK_SIZE>(is_eq, warp_counts, eq_tot);
++        const bool take  = is_gt || (is_eq && eq_pos < tie_rank);
++
++        int take_tot = 0;
++        const int out_pos = out_base + top_k_block_ballot_rank<BLOCK_SIZE>(take, warp_counts, take_tot);
++        if (take) {
++            if constexpr (SINGLE_PASS) {
++                dst[out_off + out_pos] = (int) col;
++            } else {
++                cand_keys[out_off + out_pos] = keys[m];
++                cand_idxs[out_off + out_pos] = (int) col;
++            }
++        }
++        eq_seen  += eq_tot;
++        out_base += take_tot;
++    }
++}
++
++template<int BLOCK_SIZE, int ITEMS>
++static __global__ void top_k_block_radix_stage2(
++        const uint32_t * __restrict__ cand_keys,
++        const int * __restrict__ cand_idxs,
++        int * __restrict__ dst,
++        int n_cand,
++        int k) {
++    constexpr int NBINS     = 256;
++    constexpr int warp_size = ggml_cuda_get_physical_warp_size();
++    constexpr int nwarps    = BLOCK_SIZE / warp_size;
++
++    const int row = blockIdx.x;
++    const int tid = threadIdx.x;
++
++    const uint32_t * row_keys = cand_keys + (size_t) row * n_cand;
++    const int *      row_idxs = cand_idxs + (size_t) row * n_cand;
++    int *            row_dst  = dst       + (size_t) row * k;
++
++    uint32_t keys[ITEMS];
++    int      idxs[ITEMS];
++#pragma unroll
++    for (int m = 0; m < ITEMS; ++m) {
++        const int pos = m * BLOCK_SIZE + tid;
++        const int idx = pos < n_cand ? row_idxs[pos] : -1;
++        idxs[m] = idx;
++        keys[m] = idx >= 0 ? row_keys[pos] : 0u;
++    }
++
++    __shared__ int histogram[NBINS];
++    __shared__ int warp_counts[nwarps];
++
++    uint32_t prefix      = 0u;
++    uint32_t prefix_mask = 0u;
++    int      rank        = k;
++
++#pragma unroll
++    for (int shift = 24; shift >= 0; shift -= 8) {
++        histogram[tid] = 0;
++        __syncthreads();
++
++#pragma unroll
++        for (int m = 0; m < ITEMS; ++m) {
++            if (idxs[m] >= 0 && (keys[m] & prefix_mask) == prefix) {
++                atomicAdd(&histogram[(keys[m] >> shift) & 0xFFu], 1);
++            }
++        }
++        __syncthreads();
++
++        int bin = 0;
++        top_k_radix_select_bin_block<BLOCK_SIZE, NBINS>(histogram, rank, bin, rank);
++        prefix      |= (uint32_t) bin << shift;
++        prefix_mask |= 0xFFu << shift;
++    }
++
++    const uint32_t threshold = prefix;
++    const int      tie_rank  = rank;
++
++    int eq_seen  = 0;
++    int out_base = 0;
++
++#pragma unroll
++    for (int m = 0; m < ITEMS; ++m) {
++        const bool valid = idxs[m] >= 0;
++        const bool is_gt = valid && (keys[m] > threshold);
++        const bool is_eq = valid && (keys[m] == threshold);
++
++        int eq_tot = 0;
++        const int eq_pos = eq_seen + top_k_block_ballot_rank<BLOCK_SIZE>(is_eq, warp_counts, eq_tot);
++        const bool take  = is_gt || (is_eq && eq_pos < tie_rank);
++
++        int take_tot = 0;
++        const int out_pos = out_base + top_k_block_ballot_rank<BLOCK_SIZE>(take, warp_counts, take_tot);
++        if (take) {
++            row_dst[out_pos] = idxs[m];
++        }
++        eq_seen  += eq_tot;
++        out_base += take_tot;
++    }
++}
++
++static void top_k_block_radix_cuda(
++        ggml_cuda_pool & pool,
++        const float * src, int * dst, int ncols, int64_t nrows, int k, cudaStream_t stream) {
++    constexpr int BLOCK_SIZE = 256;
++    constexpr int ITEMS      = 16;
++    constexpr int BLOCK_COLS = BLOCK_SIZE * ITEMS;
++
++    const int blocks_per_row = (ncols + BLOCK_COLS - 1) / BLOCK_COLS;
++    if (blocks_per_row == 1) {
++        top_k_block_radix_stage1<BLOCK_SIZE, ITEMS, true>
++            <<<nrows, BLOCK_SIZE, 0, stream>>>(src, nullptr, nullptr, dst, ncols, k, 1);
++        return;
++    }
++
++    const int n_cand = blocks_per_row * k;
++    const int64_t chunk_nrows = ggml_cuda_chunk_nrows((size_t) n_cand * (sizeof(uint32_t) + sizeof(int)), nrows);
++    ggml_cuda_pool_alloc<uint32_t> cand_keys_alloc(pool, (size_t) chunk_nrows * n_cand);
++    ggml_cuda_pool_alloc<int>      cand_idxs_alloc(pool, (size_t) chunk_nrows * n_cand);
++    uint32_t * cand_keys = cand_keys_alloc.get();
++    int *      cand_idxs = cand_idxs_alloc.get();
++
++    for (int64_t i = 0; i < nrows; i += chunk_nrows) {
++        const int iter_nrows = std::min(chunk_nrows, nrows - i);
++        top_k_block_radix_stage1<BLOCK_SIZE, ITEMS, false>
++            <<<blocks_per_row * iter_nrows, BLOCK_SIZE, 0, stream>>>(
++                src, cand_keys, cand_idxs, dst, ncols, k, blocks_per_row);
++        top_k_block_radix_stage2<BLOCK_SIZE, ITEMS>
++            <<<iter_nrows, BLOCK_SIZE, 0, stream>>>(cand_keys, cand_idxs, dst, n_cand, k);
++        src += (size_t) ncols * iter_nrows;
++        dst += (size_t) k     * iter_nrows;
++    }
++}
++
+ template<int BLOCK_SIZE, int RADIX_BITS>
+ static __global__ void top_k_radix_gather(
+         const float * __restrict__ src,
+@@ -354,6 +659,17 @@ void ggml_cuda_op_top_k(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+         }
+     }
+ 
++#ifndef CUB_TOP_K_AVAILABLE
++    {
++        constexpr int BLOCK_COLS = 256 * 16;
++        const int64_t blocks_per_row = (ncols + BLOCK_COLS - 1) / BLOCK_COLS;
++        if (k >= 1 && k <= 128 && blocks_per_row <= 64 && blocks_per_row * k <= BLOCK_COLS) {
++            top_k_block_radix_cuda(pool, src0_d, dst_d, ncols, nrows, k, stream);
++            return;
++        }
++    }
++#endif
++
+     if (nrows > GGML_CUDA_TOP_K_NROWS_THRESHOLD) {
+         top_k_radix_cuda(pool, src0_d, dst_d, ncols, nrows, k, stream);
+         return;
