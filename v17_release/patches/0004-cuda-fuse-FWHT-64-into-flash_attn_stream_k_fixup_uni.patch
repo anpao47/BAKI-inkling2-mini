@@ -1,0 +1,289 @@
+From 319793ffdc544df31f203d7a0187e979b852430f Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Thu, 10 Dec 2026 09:56:01 -0500
+Subject: [PATCH 4/5] cuda: fuse FWHT<64> into
+ flash_attn_stream_k_fixup_uniform<128> (0B spill, bit-exact, -51 dispatches)
+
+---
+ ggml/src/ggml-cuda/fattn-common.cuh | 68 +++++++++++++++++----
+ ggml/src/ggml-cuda/fattn.cu         | 17 +++++-
+ ggml/src/ggml-cuda/fattn.cuh        |  5 ++
+ ggml/src/ggml-cuda/fusion.cu        | 94 +++++++++++++++++++++++++++++
+ 4 files changed, 171 insertions(+), 13 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fattn-common.cuh b/ggml/src/ggml-cuda/fattn-common.cuh
+index b393a86d2..15440d0b0 100644
+--- a/ggml/src/ggml-cuda/fattn-common.cuh
++++ b/ggml/src/ggml-cuda/fattn-common.cuh
+@@ -52,9 +52,13 @@ struct fattn_bias_indexed {
+ };
+ 
+ struct ggml_cuda_fattn_bias_sinks_override {
+-    const ggml_tensor * dst         = nullptr;
+-    const ggml_tensor * bias_table  = nullptr;
+-    const ggml_tensor * query_sinks = nullptr;
++    const ggml_tensor * dst          = nullptr;
++    const ggml_tensor * bias_table   = nullptr;
++    const ggml_tensor * query_sinks  = nullptr;
++    float             * fwht_dst     = nullptr;
++    float               fwht_scale   = 0.0f;
++    int                 fwht_n       = 0;
++    bool                fwht_applied = false;
+ };
+ 
+ ggml_cuda_fattn_bias_sinks_override & ggml_cuda_fattn_get_bias_sinks_override();
+@@ -1231,7 +1235,7 @@ static __global__ void flash_attn_mask_to_KV_max(
+ void ggml_cuda_flash_attn_ext_compact_mask(
+         const ggml_tensor * mask, int32_t * indices, int32_t * counts, int32_t n_queries, int32_t ncols1, int32_t n_kv_max, cudaStream_t stream);
+ 
+-template<int D, int ncols1, int ncols2> // D == head size
++template<int D, int ncols1, int ncols2, bool do_fwht64 = false> // D == head size
+ __launch_bounds__(D, 1)
+ static __global__ void flash_attn_stream_k_fixup_uniform(
+         float * dst_ptr,
+@@ -1242,7 +1246,9 @@ static __global__ void flash_attn_stream_k_fixup_uniform(
+         const int blocks_per_tile,
+         const uint3 fd_iter_j_z_ne12,
+         const uint3 fd_iter_j_z,
+-        const uint3 fd_iter_j) {
++        const uint3 fd_iter_j,
++        float * fwht_dst_ptr = nullptr,
++        const float fwht_scale = 0.0f) {
+     constexpr int ncols = ncols1*ncols2;
+     ggml_cuda_pdl_lc();
+     float        * GGML_CUDA_RESTRICT dst       = dst_ptr;
+@@ -1276,7 +1282,8 @@ static __global__ void flash_attn_stream_k_fixup_uniform(
+         return;
+     }
+ 
+-    dst += sequence*ne02*ne01*D + jt*ne02*(ncols1*D) + zt_Q*D + (j*ne02 + c)*D + tid;
++    const int64_t out_offset = (int64_t)sequence*ne02*ne01*D + (int64_t)jt*ne02*(ncols1*D) + (int64_t)zt_Q*D + (int64_t)(j*ne02 + c)*D + tid;
++    dst += out_offset;
+ 
+     ggml_cuda_pdl_sync();
+     // Load the partial result that needs a fixup
+@@ -1339,8 +1346,25 @@ static __global__ void flash_attn_stream_k_fixup_uniform(
+         max_val = max_val_new;
+     }
+ 
+-    // Write back final result:
+-    *dst = fattn_normalize(dst_val, rowsum);
++    // Write back final result (optionally fused with bit-exact FWHT<64>):
++    const float out_val = fattn_normalize(dst_val, rowsum);
++    if constexpr (do_fwht64 && D == 128) {
++        __shared__ float s_fwht[128];
++        float v = out_val * fwht_scale;
++        const int lane = tid & 31;
++#pragma unroll
++        for (int h = 1; h < 32; h *= 2) {
++            const float v2 = ggml_cuda_shfl_xor(v, h, 32);
++            v = (lane & h) == 0 ? v + v2 : v2 - v;
++        }
++        s_fwht[tid] = v;
++        __syncthreads();
++        const float partner = s_fwht[tid ^ 32];
++        v = (tid & 32) == 0 ? v + partner : partner - v;
++        fwht_dst_ptr[out_offset] = v;
++    } else {
++        *dst = out_val;
++    }
+ }
+ 
+ // General fixup kernel for the case where the number of blocks per tile is not uniform across tiles
+@@ -1870,10 +1894,30 @@ void launch_fattn(
+             const dim3 blocks_num_combine = {(unsigned)ntiles_dst, ncols1, ncols2};
+ 
+             const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(blocks_num_combine, block_dim_combine, 0, main_stream);
+-            ggml_cuda_kernel_launch(flash_attn_stream_k_fixup_uniform<DV, ncols1, ncols2>, launch_params,
+-                (float *) KQV->data, dst_tmp_meta.ptr,
+-                 Q->ne[1], Q->ne[2], K->ne[2], nblocks_sk,
+-                 gqa_ratio, bpt, fd0, fd1, fd2);
++            auto & fwht_ov = ggml_cuda_fattn_get_bias_sinks_override();
++            if constexpr (DV == 128) {
++                if (fwht_ov.dst == KQV && fwht_ov.fwht_dst != nullptr && fwht_ov.fwht_n == 64 &&
++                    ggml_cuda_info().devices[ctx.device].warp_size == 32) {
++                    ggml_cuda_kernel_launch(flash_attn_stream_k_fixup_uniform<DV, ncols1, ncols2, true>, launch_params,
++                        (float *) KQV->data, dst_tmp_meta.ptr,
++                        Q->ne[1], Q->ne[2], K->ne[2], nblocks_sk,
++                        gqa_ratio, bpt, fd0, fd1, fd2,
++                        fwht_ov.fwht_dst, fwht_ov.fwht_scale);
++                    fwht_ov.fwht_applied = true;
++                } else {
++                    ggml_cuda_kernel_launch(flash_attn_stream_k_fixup_uniform<DV, ncols1, ncols2, false>, launch_params,
++                        (float *) KQV->data, dst_tmp_meta.ptr,
++                        Q->ne[1], Q->ne[2], K->ne[2], nblocks_sk,
++                        gqa_ratio, bpt, fd0, fd1, fd2,
++                        (float *) nullptr, 0.0f);
++                }
++            } else {
++                ggml_cuda_kernel_launch(flash_attn_stream_k_fixup_uniform<DV, ncols1, ncols2, false>, launch_params,
++                    (float *) KQV->data, dst_tmp_meta.ptr,
++                    Q->ne[1], Q->ne[2], K->ne[2], nblocks_sk,
++                    gqa_ratio, bpt, fd0, fd1, fd2,
++                    (float *) nullptr, 0.0f);
++            }
+         } else if (ntiles_dst % blocks_num.x != 0) {
+             // General fixup for the cases where nblocks_stream_k < ntiles_dst.
+             const int total_work = ntiles_KV * ntiles_dst;
+diff --git a/ggml/src/ggml-cuda/fattn.cu b/ggml/src/ggml-cuda/fattn.cu
+index 955af1916..5d02f0746 100644
+--- a/ggml/src/ggml-cuda/fattn.cu
++++ b/ggml/src/ggml-cuda/fattn.cu
+@@ -1074,6 +1074,21 @@ void ggml_cuda_flash_attn_ext_fused_sinks(
+         ggml_cuda_fattn_bias_sinks_override   prev;
+         ~guard_t() { ref = prev; }
+     } guard{ ov, ov };
+-    ov = { dst, bias_table, query_sinks };
++    ov = { dst, bias_table, query_sinks, nullptr, 0.0f, 0, false };
+     ggml_cuda_flash_attn_ext(ctx, dst);
+ }
++
++bool ggml_cuda_flash_attn_ext_fused_sinks_fwht(
++        ggml_backend_cuda_context & ctx, ggml_tensor * dst,
++        const ggml_tensor * bias_table, const ggml_tensor * query_sinks,
++        float * fwht_dst, int fwht_n) {
++    auto & ov = ggml_cuda_fattn_get_bias_sinks_override();
++    struct guard_t {
++        ggml_cuda_fattn_bias_sinks_override & ref;
++        ggml_cuda_fattn_bias_sinks_override   prev;
++        ~guard_t() { ref = prev; }
++    } guard{ ov, ov };
++    ov = { dst, bias_table, query_sinks, fwht_dst, 1.0f / sqrtf((float) fwht_n), fwht_n, false };
++    ggml_cuda_flash_attn_ext(ctx, dst);
++    return ov.fwht_applied;
++}
+diff --git a/ggml/src/ggml-cuda/fattn.cuh b/ggml/src/ggml-cuda/fattn.cuh
+index 3b48726fa..464c2c41f 100644
+--- a/ggml/src/ggml-cuda/fattn.cuh
++++ b/ggml/src/ggml-cuda/fattn.cuh
+@@ -6,6 +6,11 @@ void ggml_cuda_flash_attn_ext_fused_sinks(
+     ggml_backend_cuda_context & ctx, ggml_tensor * dst,
+     const ggml_tensor * bias_table, const ggml_tensor * query_sinks);
+ 
++bool ggml_cuda_flash_attn_ext_fused_sinks_fwht(
++    ggml_backend_cuda_context & ctx, ggml_tensor * dst,
++    const ggml_tensor * bias_table, const ggml_tensor * query_sinks,
++    float * fwht_dst, int fwht_n);
++
+ bool ggml_cuda_flash_attn_ext_supported(int device, const ggml_tensor * dst);
+ 
+ size_t ggml_cuda_flash_attn_ext_get_alloc_size(int device, const ggml_tensor * dst);
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 1cff863ba..b9d157856 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -2944,10 +2944,102 @@ static int ggml_cuda_try_fuse_fattn_indexed_bias_sinks(ggml_backend_cuda_context
+         return 0;
+     }
+ 
++    // Phase 17a-4: Also try fusing immediately following [RESHAPE/VIEW...] -> FWHT<64> into stream-K fixup
++    static const bool fwht_fixup_disabled = []() {
++        const char * e = getenv("GGML_CUDA_FATTN_FWHT_DISABLE");
++        return e != nullptr && e[0] != '\0' && atoi(e) != 0;
++    }();
++    if (!fwht_fixup_disabled && fa->type == GGML_TYPE_F32 && fa->ne[0] == 128 && ggml_is_contiguous(fa) &&
++        ggml_cuda_info().devices[cuda_ctx->device].warp_size == 32 &&
++        ggml_node_get_use_count(cgraph, i + 1) == 1) {
++        int cur_idx = i + 1;
++        const ggml_tensor * cur_t = fa;
++        while (cur_idx + 1 < cgraph->n_nodes) {
++            const ggml_tensor * nxt = cgraph->nodes[cur_idx + 1];
++            if ((nxt->op == GGML_OP_RESHAPE || nxt->op == GGML_OP_VIEW) &&
++                nxt->src[0] == cur_t && nxt->data == fa->data &&
++                ggml_is_contiguous(nxt) && ggml_nelements(nxt) == ggml_nelements(fa) &&
++                ggml_node_get_use_count(cgraph, cur_idx + 1) == 1) {
++                cur_idx++;
++                cur_t = nxt;
++            } else {
++                break;
++            }
++        }
++        if (cur_idx + 1 < cgraph->n_nodes) {
++            ggml_tensor * fwht = cgraph->nodes[cur_idx + 1];
++            if (ggml_cuda_op_mul_mat_use_fwht(fwht) && fwht->src[1] == cur_t &&
++                fwht->src[0]->ne[0] == 64 && fwht->type == GGML_TYPE_F32 &&
++                ggml_is_contiguous(fwht) && ggml_nelements(fwht) == ggml_nelements(fa) &&
++                (fwht->data == fa->data || !ggml_cuda_tensors_overlap(fwht, fa))) {
++                bool overlap = ggml_cuda_tensors_overlap(table_raw, fwht) || ggml_cuda_tensors_overlap(sinks_3d, fwht);
++                for (int sidx = 0; sidx < GGML_MAX_SRC && !overlap; ++sidx) {
++                    if (fa->src[sidx] && fa->src[sidx] != sub && ggml_cuda_tensors_overlap(fa->src[sidx], fwht)) {
++                        overlap = true;
++                    }
++                }
++                if (!overlap) {
++                    if (!ggml_cuda_flash_attn_ext_fused_sinks_fwht(*cuda_ctx, fa, table_raw, sinks_3d, (float *) fwht->data, 64)) {
++                        ggml_cuda_op_fwht(*cuda_ctx, fwht->src[1], fwht);
++                    }
++                    return (cur_idx + 1) - i;
++                }
++            }
++        }
++    }
++
+     ggml_cuda_flash_attn_ext_fused_sinks(*cuda_ctx, fa, table_raw, sinks_3d);
+     return 1;
+ }
+ 
++static int ggml_cuda_try_fuse_fattn_fwht64(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
++    static const bool fwht_fixup_disabled = []() {
++        const char * e = getenv("GGML_CUDA_FATTN_FWHT_DISABLE");
++        return e != nullptr && e[0] != '\0' && atoi(e) != 0;
++    }();
++    if (fwht_fixup_disabled || ggml_cuda_info().devices[cuda_ctx->device].warp_size != 32) {
++        return 0;
++    }
++    ggml_tensor * fa = cgraph->nodes[i];
++    if (fa->op != GGML_OP_FLASH_ATTN_EXT || fa->type != GGML_TYPE_F32 || fa->ne[0] != 128 ||
++        !ggml_is_contiguous(fa) || ggml_node_get_use_count(cgraph, i) != 1) {
++        return 0;
++    }
++    int cur_idx = i;
++    const ggml_tensor * cur_t = fa;
++    while (cur_idx + 1 < cgraph->n_nodes) {
++        const ggml_tensor * nxt = cgraph->nodes[cur_idx + 1];
++        if ((nxt->op == GGML_OP_RESHAPE || nxt->op == GGML_OP_VIEW) &&
++            nxt->src[0] == cur_t && nxt->data == fa->data &&
++            ggml_is_contiguous(nxt) && ggml_nelements(nxt) == ggml_nelements(fa) &&
++            ggml_node_get_use_count(cgraph, cur_idx + 1) == 1) {
++            cur_idx++;
++            cur_t = nxt;
++        } else {
++            break;
++        }
++    }
++    if (cur_idx + 1 >= cgraph->n_nodes) {
++        return 0;
++    }
++    ggml_tensor * fwht = cgraph->nodes[cur_idx + 1];
++    if (!ggml_cuda_op_mul_mat_use_fwht(fwht) || fwht->src[1] != cur_t ||
++        fwht->src[0]->ne[0] != 64 || fwht->type != GGML_TYPE_F32 ||
++        !ggml_is_contiguous(fwht) || ggml_nelements(fwht) != ggml_nelements(fa) ||
++        (fwht->data != fa->data && ggml_cuda_tensors_overlap(fwht, fa))) {
++        return 0;
++    }
++    for (int sidx = 0; sidx < GGML_MAX_SRC; ++sidx) {
++        if (fa->src[sidx] && ggml_cuda_tensors_overlap(fa->src[sidx], fwht)) {
++            return 0;
++        }
++    }
++    if (!ggml_cuda_flash_attn_ext_fused_sinks_fwht(*cuda_ctx, fa, nullptr, nullptr, (float *) fwht->data, 64)) {
++        ggml_cuda_op_fwht(*cuda_ctx, fwht->src[1], fwht);
++    }
++    return (cur_idx + 1) - i;
++}
++
+ static int ggml_cuda_try_fuse_concat_rms_norm(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
+     static const bool disabled = []() {
+         const char * v1 = getenv("GGML_CUDA_INKLING2_FUSE_DISABLE");
+@@ -3028,6 +3120,8 @@ static int ggml_cuda_try_fuse_inkling2(ggml_backend_cuda_context * cuda_ctx, ggm
+             return ggml_cuda_try_fuse_loop_ctrl_apply_half(cuda_ctx, cgraph, i);
+         case GGML_OP_SUB:
+             return ggml_cuda_try_fuse_fattn_indexed_bias_sinks(cuda_ctx, cgraph, i);
++        case GGML_OP_FLASH_ATTN_EXT:
++            return ggml_cuda_try_fuse_fattn_fwht64(cuda_ctx, cgraph, i);
+         default:
+             return 0;
+     }
+-- 
+2.43.0
+

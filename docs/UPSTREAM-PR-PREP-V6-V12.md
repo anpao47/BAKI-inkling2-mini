@@ -146,6 +146,31 @@ Four PRs are **immediately standalone on `origin/master`** (`PR-1`, `PR-2`, `PR-
 - **Summary:** When DSpark runs in default greedy mode (`!params.probabilistic`, `!sample_from_anchor && !has_conf && n_blocks == 1`), prunes unused anchor row `0` before `lm_head`, bypasses the unused probabilistic `draw()` subgraph (`-4× top_k(64)`, `-4× argsort`, `-16× get_rows`, `-16× concat_cont`, `-4× pad_f32`), elides redundant `ggml_cont` copies on already-contiguous `n_blocks == 1` views, attaches `llama_sampler_init_greedy()` to backend sampling, and reads `llama_get_sampled_token_ith()` directly (avoiding `set_logits()` GPU->CPU logit copy). Probabilistic drafting (`n_outputs == n_tokens`) remains 100% unchanged.
 - **Verification:** `test-chat` `100%` PASS; `0.00000000` KLD & `4/4` bit-exact `diverse_fixed_decode` SHAs; cuts live DSpark dispatches **`-47.6%`** (`328 -> 172`), `top_k` `18 -> 0`, `copyBuffer` `48 -> 14`, live DSpark draft wall **`-26.4%`** (`3.666 -> 2.698 ms` in `rocprofv3`; **`-20.7%`** `3.185 -> 2.527 ms/draft` across `1,120` matched ABBA calls), lifting end-to-end `diverse_fixed_decode` **`+4.78%`** (`84.60 -> 88.64 tok/s`).
 
+#### PR-15 (`17a-1` — V17 Promoted): Fuse `SITU + Q8_1 (MMVQ)` and `UNARY_MUL(SIGMOID/SILU) + Q8_1` into Intra-Pass `Q8_1` Cache
+- **Commit (on `v17-opt`):** `ed09e5e63` (`v17_release/patches/0001-cuda-fuse-SITU-Q8_1-MMVQ-and-UNARY_MUL-SIGMOID-SILU-.patch`) | **Files (5, `+556 / -3`):** `ggml/src/ggml-cuda/fusion.cu`, `ggml/src/ggml-cuda/inkling2.cu`, `ggml/src/ggml-cuda/inkling2.cuh`, `ggml/src/ggml-cuda/unary.cu`, `ggml/src/ggml-cuda/unary.cuh`
+- **Summary:** Eliminates standalone `quantize_q8_1` / `quantize_mmq_few_q8_1` dispatches after `SITU` and gated `SIGMOID`/`SILU` multiplies by fusing `Q8_1` quantization directly into `situ_f32_vec4_q8_1_mmvq` and `unary_mul_q8_1_f32` and publishing results into `ggml_cuda_q8_1_cache`.
+- **Verification:** **`0 B` spill** (`33–48` VGPRs) on `gfx1201`; `test-backend-ops -b ROCm0` `SIGMOID`/`SILU`/`MUL` `100%` PASS; `0.00000000` KLD & `4/4` bit-exact SHAs; removes **`-91` dispatches/verify-pass** in live `rocprofv3` (`48` `SITU` + `43` `UNARY_MUL<SIGMOID>`).
+
+#### PR-16 (`17a-2` — V17 Promoted): Fuse `moe_weighted_reduction` into `short_conv_f32`
+- **Commit (on `v17-opt`):** `e28bd29e3` (`v17_release/patches/0002-cuda-fuse-moe_weighted_reduction-short_conv_f32-bit-.patch`) | **Files (3, `+211 / -1`):** `ggml/src/ggml-cuda/fusion.cu`, `ggml/src/ggml-cuda/inkling2.cu`, `ggml/src/ggml-cuda/inkling2.cuh`
+- **Summary:** Fuses `MOE_WEIGHTED_REDUCTION` (`K=8` experts, `M=5/6`) directly into the `short_conv_f32` residual update (`short_conv_moe_f32`) with exact FP32 accumulation order, cutting per-call GPU time from `9.04 µs` (unfused) to `2.85 µs`.
+- **Verification:** **`0 B` spill** (`39–90` VGPRs) on `gfx1201`; `0.00000000` KLD & `4/4` bit-exact SHAs; removes **`-48` dispatches/verify-pass** (`48/48` layers fused in live `rocprofv3`).
+
+#### PR-17 (`17a-3` — V17 Promoted): Fuse `loop_ctrl + RMS_NORM + MUL + Q8_1` Pre-Quantization
+- **Commit (on `v17-opt`):** `054879180` (`v17_release/patches/0003-cuda-fuse-loop_ctrl-RMS_NORM-MUL-Q8_1-pre-quantizati.patch`) | **Files (3, `+490 / -2`):** `ggml/src/ggml-cuda/fusion.cu`, `ggml/src/ggml-cuda/inkling2.cu`, `ggml/src/ggml-cuda/inkling2.cuh`
+- **Summary:** Fuses `loop_ctrl_fused_f32` with downstream `RMS_NORM + MUL` and `Q8_1` pre-quantization (`cache_kind ∈ {-1, 0, 2}`, `ds_layout ∈ {0, 1}`, `M ∈ {1, 4, 5, 6}`) using coalesced `float4` loads after `__threadfence()`/`ACQUIRE` and exact `norm.cu` FMA reduction order (`__fmaf_rn(v.w, v.w, __fmaf_rn(v.z, v.z, __fmaf_rn(v.x, v.x, __fmul_rn(v.y, v.y))))`).
+- **Verification:** **`0 B` spill** (`34–87` VGPRs across `16` kernels) on `gfx1201`; `RMS_NORM` `100%` PASS; `0.00000000` KLD & `4/4` bit-exact SHAs; removes **`-92` dispatches/verify-pass** (`92/96` fused in live `rocprofv3`).
+
+#### PR-18 (`17a-4` — V17 Promoted): Fuse `FWHT<64>` Epilogue into `flash_attn_stream_k_fixup_uniform<128>`
+- **Commit (on `v17-opt`):** `319793ffd` (`v17_release/patches/0004-cuda-fuse-FWHT-64-into-flash_attn_stream_k_fixup_uni.patch`) | **Files (4, `+171 / -13`):** `ggml/src/ggml-cuda/fattn-common.cuh`, `ggml/src/ggml-cuda/fattn.cu`, `ggml/src/ggml-cuda/fattn.cuh`, `ggml/src/ggml-cuda/fusion.cu`
+- **Summary:** Adds a bit-exact in-register `FWHT<64>` epilogue (`apply_fwht` template argument) into `flash_attn_stream_k_fixup_uniform<128>` with automatic fallback via `ov.fwht_applied`. (Note: live Inkling-2 graphs insert a `VIEW`/`PERMUTE` node between `FLASH_ATTN_EXT` and `FWHT<64>`, so a small follow-up matcher strip will unlock the remaining `-51` dispatches.)
+- **Verification:** **`0 B` spill** (`23–25` VGPRs) on `gfx1201`; `FLASH_ATTN_EXT` **`4485/4485` PASS**; `0.00000000` KLD & `4/4` bit-exact SHAs.
+
+#### PR-19 (`17c-1` — V17 Promoted): Opt-In Depth-Adaptive Speculative Drafting (`--spec-draft-n-max-long` / `--spec-draft-long-ctx-threshold`)
+- **Commit (on `v17-opt`):** `e6716363a` (`v17_release/patches/0005-speculative-add-opt-in-depth-adaptive-spec-draft-n-m.patch`) | **Files (3, `+52 / -13`):** `common/arg.cpp`, `common/common.h`, `common/speculative.cpp`
+- **Summary:** Adds opt-in `--spec-draft-n-max-long N` (default `0`, disabled) and `--spec-draft-long-ctx-threshold TOKENS` (default `32768`) so speculative drafting can switch from `n_max=4` (`M=5`, fitting one 16-wide WMMA tile for `gqa_ratio=3`) below `32K` to `n_max=5` (`M=6`) at `>= 32K` where KV-cache bandwidth dominates, while sizing `common_speculative_n_max()`, `ctx_dft` `per_seq` outputs, and `need_n_rs_seq()` recurrent rollback slots to `max(n_max, n_max_long)`.
+- **Verification:** `test-chat` `100%` PASS; zero behavioral change when unset (`0`); bit-exact `D4` below `32K` and bit-exact `D5` at `>= 32K`; counterbalanced V17 ABBA lifts `d=8K +1.94%`, `d=48K +4.74%`, **`d=90K +11.80%`**, `warm_agent_16k +2.35%`, and `diverse_fixed_decode +3.84%` (`J/tok -4.35%`).
+
 ---
 
 ## 4. Hygiene & Sign-Off Checklist Before Pushing Upstream
@@ -153,6 +178,6 @@ Four PRs are **immediately standalone on `origin/master`** (`PR-1`, `PR-2`, `PR-
 - [x] Rebased cleanly on `ggml-org/llama.cpp` `origin/master` (`ebbaef190`) in isolated staging clone (`neon-bonsai-lab:~/workspace/upstream-pr-staging/llama.cpp`).
 - [x] Zero `BAKI` / `LLAMA_BAKI` / temporary debug env vars in any PR branch (only optional `GGML_CUDA_INKLING2_FUSE_DISABLE` debug toggle in PR-5b/PR-6 — can be stripped in 1 minute if reviewers prefer).
 - [x] All HIP / RDNA 4 / WMMA paths guarded under `#if defined(GGML_USE_HIP)`, `#if defined(AMD_WMMA_AVAILABLE)`, and/or `GGML_CUDA_CC_IS_RDNA4(cc)`.
-- [x] `0 B` register spill verified via `llvm-readelf --notes` (`gfx1201`) on all new/modified kernels across all PRs (`PR-1..PR-14`).
-- [x] `100%` `test-backend-ops` (`27,484/27,484` on `PR-1..PR-6`, plus full re-verification on `PR-7..PR-14`) & `test-chat` PASS + canonical `llama-bench` and live `rocprofv3` before/after measured on BAKI RX 9070.
+- [x] `0 B` register spill verified via `llvm-readelf --notes` (`gfx1201`) on all new/modified kernels across all PRs (`PR-1..PR-19`).
+- [x] `100%` `test-backend-ops` (`27,484/27,484` on `PR-1..PR-6`, plus full re-verification on `PR-7..PR-19`) & `test-chat` PASS + canonical `llama-bench` and live `rocprofv3` before/after measured on BAKI RX 9070.
 - [ ] **Awaiting explicit user sign-off** before pushing branches to a GitHub fork or opening public PRs against `ggml-org/llama.cpp`.

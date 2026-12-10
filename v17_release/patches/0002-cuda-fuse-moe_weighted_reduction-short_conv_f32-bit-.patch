@@ -1,0 +1,278 @@
+From e28bd29e3d8e523b823f305ce179296aab2d4725 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Thu, 10 Dec 2026 09:06:18 -0500
+Subject: [PATCH 2/5] cuda: fuse moe_weighted_reduction + short_conv_f32
+ (bit-exact 0B spill, -48 dispatches)
+
+---
+ ggml/src/ggml-cuda/fusion.cu    |  53 ++++++++++-
+ ggml/src/ggml-cuda/inkling2.cu  | 157 ++++++++++++++++++++++++++++++++
+ ggml/src/ggml-cuda/inkling2.cuh |   2 +
+ 3 files changed, 211 insertions(+), 1 deletion(-)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index d47d252c4..68cf2d782 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -2457,7 +2457,9 @@ static int ggml_cuda_try_fuse_loop_ctrl(ggml_backend_cuda_context * cuda_ctx, gg
+ 
+ // short conv: CONCAT(past, cur^T) -> the state store -> SSM_CONV -> RESHAPE -> [taps] -> ADD(cur) -> SCALE [-> ADD]
+ // each tap: VIEW(x) -> TRANSPOSE -> CONT -> RESHAPE, [RESHAPE(dyn)], VIEW(dyn) -> MUL -> RESHAPE -> ADD
+-static int ggml_cuda_try_fuse_short_conv(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
++static int ggml_cuda_try_fuse_short_conv_impl(
++        ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i,
++        const ggml_cuda_moe_weighted_reduction_match * moe_match) {
+     // the subgraph nodes: 5 for the concat, state store and conv, 7 per tap, 3 for the adds and the scale
+     constexpr int MAX_NODES = 8 + 7*GGML_CUDA_SHORT_CONV_MAX_K;
+ 
+@@ -2769,10 +2771,36 @@ static int ggml_cuda_try_fuse_short_conv(ggml_backend_cuda_context * cuda_ctx, g
+     args.scale        = ggml_get_op_params_f32(sc, 0);
+     args.bias         = ggml_get_op_params_f32(sc, 1);
+ 
++    if (moe_match != nullptr) {
++        if (cur != moe_match->dst || dyn != nullptr || !one_run || stage_past || stage_cur ||
++            moe_match->experts->ne[0] != C ||
++            moe_match->experts->ne[2] * moe_match->experts->ne[3] != Ts * S) {
++            return 0;
++        }
++        for (const ggml_tensor * t : { cell, (const ggml_tensor *) dst }) {
++            for (const ggml_tensor * src : { moe_match->experts, moe_match->expert_scale, moe_match->weights }) {
++                if (src && ggml_cuda_tensors_overlap(t, src)) {
++                    return 0;
++                }
++            }
++        }
++        ggml_cuda_op_short_conv_moe(
++            *cuda_ctx, args,
++            (const float *) moe_match->experts->data,
++            moe_match->expert_scale ? (const float *) moe_match->expert_scale->data : nullptr,
++            (const float *) moe_match->weights->data,
++            (int) moe_match->experts->ne[1]);
++        return n - 1;
++    }
++
+     ggml_cuda_op_short_conv(*cuda_ctx, args);
+     return n - 1;
+ }
+ 
++static int ggml_cuda_try_fuse_short_conv(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
++    return ggml_cuda_try_fuse_short_conv_impl(cuda_ctx, cgraph, i, nullptr);
++}
++
+ // prefill loop controller fused elementwise halves:
+ // 1) TANH(f_raw) -> MUL(forget, cur) -> SUB(cur, prod)
+ // 2) TANH(g_raw) -> MUL(gain, msg)   -> ADD(acc, prod)
+@@ -3693,6 +3721,29 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+         if (ggml_cuda_match_moe_weighted_reduction(cgraph, i, match)) {
+             const int output_idx = i + match.node_count - 1;
+             if (ggml_cuda_check_fusion_memory_ranges(cgraph, i, match.node_count, &output_idx, 1)) {
++                // Try fusing moe_weighted_reduction directly into an immediately following short_conv (Inkling 2 FFN output)
++                int j = output_idx + 1;
++                while (j < cgraph->n_nodes && j < output_idx + 8 &&
++                       (cgraph->nodes[j]->op == GGML_OP_VIEW || cgraph->nodes[j]->op == GGML_OP_RESHAPE ||
++                        cgraph->nodes[j]->op == GGML_OP_TRANSPOSE || cgraph->nodes[j]->op == GGML_OP_PERMUTE)) {
++                    j++;
++                }
++                if (j < cgraph->n_nodes && cgraph->nodes[j]->op == GGML_OP_CONCAT) {
++                    // Verify match.dst is only consumed by short_conv's reshape(cur) and res_add (no external readers)
++                    const ggml_tensor * cc_cand = cgraph->nodes[j];
++                    const ggml_tensor * xin_cand = cc_cand->src[1];
++                    const ggml_tensor * cur_cand = (xin_cand && xin_cand->op == GGML_OP_TRANSPOSE &&
++                                                    xin_cand->src[0] && xin_cand->src[0]->op == GGML_OP_RESHAPE)
++                                                   ? xin_cand->src[0]->src[0] : nullptr;
++                    const bool dst_matches = (cur_cand == match.dst) && (ggml_node_get_use_count(cgraph, output_idx) == 2);
++                    if (dst_matches) {
++                        const int sc_skip = ggml_cuda_try_fuse_short_conv_impl(cuda_ctx, cgraph, j, &match);
++                        if (sc_skip > 0) {
++                            return (j + sc_skip) - i;
++                        }
++                    }
++                }
++
+                 ggml_cuda_op_moe_weighted_reduction(
+                     *cuda_ctx, match.experts, match.expert_scale, match.weights, match.dst);
+                 return match.node_count - 1;
+diff --git a/ggml/src/ggml-cuda/inkling2.cu b/ggml/src/ggml-cuda/inkling2.cu
+index 7f7c87cd5..c59fce67a 100644
+--- a/ggml/src/ggml-cuda/inkling2.cu
++++ b/ggml/src/ggml-cuda/inkling2.cu
+@@ -393,6 +393,163 @@ void ggml_cuda_op_short_conv(ggml_backend_cuda_context & ctx, const ggml_cuda_sh
+     }
+ }
+ 
++// Fused moe_weighted_reduction + short_conv (no dyn taps, one_run: Ts <= 8, exact FP32 order).
++// Batches all Ts*n_expert_used VMEM loads with unrolled loops so L2/HBM latency is hidden across all 72 warps.
++template <bool has_res, bool has_scale, int T_FIXED, int E_FIXED>
++static __global__ void short_conv_moe_f32(
++        const ggml_cuda_short_conv_args a,
++        const float * __restrict__ experts,
++        const float * __restrict__ expert_scale,
++        const float * __restrict__ weights,
++        const int n_expert_used) {
++    ggml_cuda_pdl_lc();
++    constexpr int M = GGML_CUDA_SHORT_CONV_MAX_K;
++
++    const int K  = a.K;
++    const int c  = blockIdx.x * blockDim.x + threadIdx.x;
++    const int Ts = (T_FIXED > 0) ? T_FIXED : a.Ts;
++    const int NE = (E_FIXED > 0) ? E_FIXED : n_expert_used;
++
++    ggml_cuda_pdl_sync();
++    if (c >= a.C) {
++        return;
++    }
++
++    float w[M];
++#pragma unroll
++    for (int m = 0; m < M; ++m) {
++        w[m] = m >= M - K ? a.w[c * K + m - (M - K)] : 0.0f;
++    }
++
++    for (int s = blockIdx.y; s < a.S; s += gridDim.y) {
++        const float * pc = a.past + c * a.past_s1 + s * a.past_s2;
++
++        float x[M];
++#pragma unroll
++        for (int m = 0; m < M - 1; ++m) {
++            const int j = m - (M - K);
++            x[m] = j < 0 ? 0.0f : pc[j];
++        }
++
++        constexpr int MAX_T = (T_FIXED > 0) ? T_FIXED : 8;
++        float cur_t[MAX_T];
++        float res_t[MAX_T];
++
++        if constexpr (T_FIXED > 0 && E_FIXED > 0) {
++            float e_buf[T_FIXED][E_FIXED];
++            float w_buf[T_FIXED][E_FIXED];
++            float sc_buf[T_FIXED][E_FIXED];
++#pragma unroll
++            for (int ts = 0; ts < T_FIXED; ++ts) {
++                const int64_t t = (int64_t) s * T_FIXED + ts;
++                const uint64_t first_row = (uint64_t) t * E_FIXED;
++                if constexpr (has_res) {
++                    res_t[ts] = a.res[t * a.C + c];
++                }
++#pragma unroll
++                for (int e = 0; e < E_FIXED; ++e) {
++                    const uint64_t row = first_row + e;
++                    e_buf[ts][e] = experts[row * a.C + c];
++                    w_buf[ts][e] = weights[row];
++                    if constexpr (has_scale) {
++                        sc_buf[ts][e] = expert_scale[row];
++                    }
++                }
++            }
++#pragma unroll
++            for (int ts = 0; ts < T_FIXED; ++ts) {
++                float sum;
++                if constexpr (has_scale) {
++                    sum = __fmul_rn(__fmul_rn(e_buf[ts][0], sc_buf[ts][0]), w_buf[ts][0]);
++#pragma unroll
++                    for (int e = 1; e < E_FIXED; ++e) {
++                        sum = __fmaf_rn(__fmul_rn(e_buf[ts][e], sc_buf[ts][e]), w_buf[ts][e], sum);
++                    }
++                } else {
++                    sum = __fmul_rn(e_buf[ts][0], w_buf[ts][0]);
++#pragma unroll
++                    for (int e = 1; e < E_FIXED; ++e) {
++                        sum = __fmaf_rn(e_buf[ts][e], w_buf[ts][e], sum);
++                    }
++                }
++                cur_t[ts] = sum;
++            }
++        } else {
++            for (int ts = 0; ts < Ts; ++ts) {
++                const int64_t t = (int64_t) s * Ts + ts;
++                const uint64_t first_row = (uint64_t) t * NE;
++                if constexpr (has_res) {
++                    res_t[ts] = a.res[t * a.C + c];
++                }
++                const float first_scale = has_scale ? expert_scale[first_row] : 1.0f;
++                float sum = (experts[first_row * a.C + c] * first_scale) * weights[first_row];
++                for (int e = 1; e < NE; ++e) {
++                    const uint64_t row = first_row + e;
++                    const float sc = has_scale ? expert_scale[row] : 1.0f;
++                    sum += (experts[row * a.C + c] * sc) * weights[row];
++                }
++                cur_t[ts] = sum;
++            }
++        }
++
++        for (int ts = 0; ts < Ts; ++ts) {
++            const int64_t t = (int64_t) s * Ts + ts;
++            x[M - 1] = cur_t[ts];
++
++            float y = 0.0f;
++#pragma unroll
++            for (int m = 0; m < M; ++m) {
++                y += x[m] * w[m];
++            }
++
++            float o = a.scale * __fadd_rn(x[M - 1], y) + a.bias;
++            if constexpr (has_res) {
++                o = __fadd_rn(res_t[ts], o);
++            }
++            a.dst[t * a.C + c] = o;
++
++#pragma unroll
++            for (int m = 0; m < M - 1; ++m) {
++                x[m] = x[m + 1];
++            }
++
++            if (ts >= Ts - a.kw) {
++                float * st = a.state + (Ts - 1 - ts) * a.state_slot_s + c * a.state_ch_s + s * a.state_seq_s;
++#pragma unroll
++                for (int m = 0; m < M - 1; ++m) {
++                    if (m >= M - K) {
++                        st[m - (M - K)] = x[m];
++                    }
++                }
++            }
++        }
++    }
++}
++
++void ggml_cuda_op_short_conv_moe(ggml_backend_cuda_context & ctx, const ggml_cuda_short_conv_args & a,
++        const float * experts, const float * expert_scale, const float * weights, int n_expert_used) {
++    GGML_ASSERT(a.K >= 2 && a.K <= GGML_CUDA_SHORT_CONV_MAX_K && a.dyn == nullptr && a.run == a.Ts && a.Ts <= 8);
++    constexpr int block_size = 32;
++    const dim3 grid((a.C + block_size - 1) / block_size, std::min<int64_t>(a.S, 65535), 1);
++    const ggml_cuda_kernel_launch_params params(grid, dim3(block_size, 1, 1), 0, ctx.stream());
++    const bool has_res = a.res != nullptr;
++    const bool has_sc  = expert_scale != nullptr;
++    if (a.Ts == 5 && n_expert_used == 8 && has_res && !has_sc) {
++        ggml_cuda_kernel_launch(short_conv_moe_f32<true, false, 5, 8>, params, a, experts, expert_scale, weights, n_expert_used);
++    } else if (a.Ts == 6 && n_expert_used == 8 && has_res && !has_sc) {
++        ggml_cuda_kernel_launch(short_conv_moe_f32<true, false, 6, 8>, params, a, experts, expert_scale, weights, n_expert_used);
++    } else if (has_res && has_sc) {
++        ggml_cuda_kernel_launch(short_conv_moe_f32<true, true, 0, 0>, params, a, experts, expert_scale, weights, n_expert_used);
++    } else if (has_res) {
++        ggml_cuda_kernel_launch(short_conv_moe_f32<true, false, 0, 0>, params, a, experts, expert_scale, weights, n_expert_used);
++    } else if (has_sc) {
++        ggml_cuda_kernel_launch(short_conv_moe_f32<false, true, 0, 0>, params, a, experts, expert_scale, weights, n_expert_used);
++    } else {
++        ggml_cuda_kernel_launch(short_conv_moe_f32<false, false, 0, 0>, params, a, experts, expert_scale, weights, n_expert_used);
++    }
++}
++
++
+ // ggml_cuda_memcpy_1 is not used here: its __restrict__ pointers give read-only loads, which are not safe with PDL
+ template <int VEC>
+ static __device__ __forceinline__ void depth_mix_load(float (&v)[VEC], const float * x) {
+diff --git a/ggml/src/ggml-cuda/inkling2.cuh b/ggml/src/ggml-cuda/inkling2.cuh
+index decebe6bb..da007e1e7 100644
+--- a/ggml/src/ggml-cuda/inkling2.cuh
++++ b/ggml/src/ggml-cuda/inkling2.cuh
+@@ -46,6 +46,8 @@ struct ggml_cuda_short_conv_args {
+ };
+ 
+ void ggml_cuda_op_short_conv(ggml_backend_cuda_context & ctx, const ggml_cuda_short_conv_args & args);
++void ggml_cuda_op_short_conv_moe(ggml_backend_cuda_context & ctx, const ggml_cuda_short_conv_args & args,
++        const float * experts, const float * expert_scale, const float * weights, int n_expert_used);
+ void ggml_cuda_op_short_conv_copy_past(
+         ggml_backend_cuda_context & ctx, const float * src, float * dst,
+         int K1, int C, int S, int64_t past_s1, int64_t past_s2);
+-- 
+2.43.0
+

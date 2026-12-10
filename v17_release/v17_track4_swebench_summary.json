@@ -1,0 +1,847 @@
+{
+  "date": "2026-12-10",
+  "runtime": {
+    "daily_env_target": "/home/asens/.gemini/antigravity/scratch/inkling2-baki-starter-kit/config/v17_profile_96k_b2048_ub1024_default.env",
+    "llama_cpp_commit": "e6716363ae8c12edce051f418d5fae57d2353054",
+    "server_bin": "candidates/cand19_v17_dispatch_fusion_adapt_d5_gfx1201/bin/llama-server"
+  },
+  "zero_leakage_audit": {
+    "m50_n": 50,
+    "holdout50_n": 50,
+    "overlap_count": 0,
+    "all_100_gold_verified": true,
+    "agent_saw_gold_tests_or_patches": false,
+    "sandboxes_ephemeral_git_archive": true
+  },
+  "track4a_s4loc_ablation_m50": {
+    "s1v2_baseline": {
+      "resolved": 31,
+      "total": 50,
+      "rate_pct": 62.0
+    },
+    "twotier_s1v2_plus_s4_baseline": {
+      "resolved": 36,
+      "total": 50,
+      "rate_pct": 72.0
+    },
+    "twotier_s1v2_plus_s4v2_baseline": {
+      "resolved": 36,
+      "total": 50,
+      "rate_pct": 72.0
+    },
+    "s4loc_19": {
+      "resolved": 2,
+      "total": 19,
+      "rate_pct": 10.53,
+      "wilson_95_ci_pct": [
+        2.94,
+        31.39
+      ],
+      "empty_patch_count": 5,
+      "revert_guard_triggers": 3,
+      "step28_empty_triggers": 12,
+      "finish_empty_retry_triggers": 0,
+      "test_patch_conflicts": 0,
+      "http_500_total": 0,
+      "mean_steps": 35.42,
+      "total_wall_s": 4107.5,
+      "agg_tok_s": 127.68,
+      "dspark_acceptance_rate": 0.6041,
+      "prefix_cache_hit_ratio": 0.9595,
+      "est_energy_kj": 823.34
+    },
+    "twotier_s1v2_plus_s4loc": {
+      "resolved": 33,
+      "total": 50,
+      "rate_pct": 66.0,
+      "wilson_95_ci_pct": [
+        52.15,
+        77.56
+      ],
+      "kj_per_solve": 55.16,
+      "by_repo": {
+        "django/django": {
+          "resolved": 13,
+          "total": 16
+        },
+        "sympy/sympy": {
+          "resolved": 16,
+          "total": 28
+        },
+        "sphinx-doc/sphinx": {
+          "resolved": 3,
+          "total": 4
+        },
+        "pylint-dev/pylint": {
+          "resolved": 0,
+          "total": 1
+        },
+        "pallets/flask": {
+          "resolved": 1,
+          "total": 1
+        }
+      }
+    },
+    "union_s1v2_s4_s4v2_m50": {
+      "resolved": 38,
+      "total": 50,
+      "rate_pct": 76.0
+    },
+    "paired_mcnemar": {
+      "twotier_s4loc_vs_s1v2": {
+        "n": 50,
+        "base_resolved": 31,
+        "cand_resolved": 33,
+        "delta_pp": 4.0,
+        "both_pass": 31,
+        "cand_only_wins": 2,
+        "base_only_wins": 0,
+        "both_fail": 17,
+        "mcnemar_exact_p": 0.5
+      },
+      "twotier_s4loc_vs_twotier_s4": {
+        "n": 50,
+        "base_resolved": 36,
+        "cand_resolved": 33,
+        "delta_pp": -6.0,
+        "both_pass": 32,
+        "cand_only_wins": 1,
+        "base_only_wins": 4,
+        "both_fail": 13,
+        "mcnemar_exact_p": 0.375
+      },
+      "twotier_s4loc_vs_twotier_s4v2": {
+        "n": 50,
+        "base_resolved": 36,
+        "cand_resolved": 33,
+        "delta_pp": -6.0,
+        "both_pass": 33,
+        "cand_only_wins": 0,
+        "base_only_wins": 3,
+        "both_fail": 14,
+        "mcnemar_exact_p": 0.25
+      }
+    },
+    "optional_minisweep_triggered": false,
+    "winning_pass2_escalator_for_holdout": "s4 (clean high-effort 40/16/26, zero handoff anchoring)",
+    "gpu_guard": {
+      "peak_junction_c": 81.0,
+      "peak_mem_c": 82.0,
+      "min_vram_free_mib": 1925.59,
+      "mean_power_w": 119.82,
+      "thermal_pauses": 0,
+      "thermal_pause_total_s": 0.0
+    },
+    "per_task_19": [
+      {
+        "instance_id": "django__django-14315",
+        "repo": "django/django",
+        "difficulty": "<15 min fix",
+        "loc_files_injected": [
+          "django/db/backends/base/client.py"
+        ],
+        "s4_resolved": false,
+        "s4v2_resolved": false,
+        "s4loc_resolved": false,
+        "s4loc_steps": 18,
+        "s4loc_first_edit_step": 13,
+        "s4loc_patch_chars": 508,
+        "s4loc_reason": "tests_failed",
+        "s4loc_guards": {
+          "revert": false,
+          "step28_empty": false,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 78.91
+      },
+      {
+        "instance_id": "django__django-14376",
+        "repo": "django/django",
+        "difficulty": "<15 min fix",
+        "loc_files_injected": [
+          "django/db/backends/mysql/base.py"
+        ],
+        "s4_resolved": true,
+        "s4v2_resolved": false,
+        "s4loc_resolved": false,
+        "s4loc_steps": 28,
+        "s4loc_first_edit_step": 24,
+        "s4loc_patch_chars": 785,
+        "s4loc_reason": "tests_failed",
+        "s4loc_guards": {
+          "revert": false,
+          "step28_empty": false,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 134.02
+      },
+      {
+        "instance_id": "django__django-15503",
+        "repo": "django/django",
+        "difficulty": "1-4 hours",
+        "loc_files_injected": [
+          "django/db/models/fields/json.py"
+        ],
+        "s4_resolved": true,
+        "s4v2_resolved": false,
+        "s4loc_resolved": false,
+        "s4loc_steps": 40,
+        "s4loc_first_edit_step": 24,
+        "s4loc_patch_chars": 861,
+        "s4loc_reason": "tests_failed",
+        "s4loc_guards": {
+          "revert": true,
+          "step28_empty": true,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 346.3
+      },
+      {
+        "instance_id": "django__django-16877",
+        "repo": "django/django",
+        "difficulty": "15 min - 1 hour",
+        "loc_files_injected": [
+          "django/template/defaultfilters.py",
+          "docs/ref/templates/builtins.txt"
+        ],
+        "s4_resolved": true,
+        "s4v2_resolved": true,
+        "s4loc_resolved": true,
+        "s4loc_steps": 30,
+        "s4loc_first_edit_step": 21,
+        "s4loc_patch_chars": 1633,
+        "s4loc_reason": "resolved",
+        "s4loc_guards": {
+          "revert": false,
+          "step28_empty": false,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 148.26
+      },
+      {
+        "instance_id": "sympy__sympy-20916",
+        "repo": "sympy/sympy",
+        "difficulty": "<15 min fix",
+        "loc_files_injected": [
+          "sympy/printing/pretty/pretty_symbology.py"
+        ],
+        "s4_resolved": false,
+        "s4v2_resolved": false,
+        "s4loc_resolved": false,
+        "s4loc_steps": 40,
+        "s4loc_first_edit_step": 39,
+        "s4loc_patch_chars": 1085,
+        "s4loc_reason": "tests_failed",
+        "s4loc_guards": {
+          "revert": false,
+          "step28_empty": true,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 256.95
+      },
+      {
+        "instance_id": "sympy__sympy-20428",
+        "repo": "sympy/sympy",
+        "difficulty": "15 min - 1 hour",
+        "loc_files_injected": [
+          "sympy/polys/densetools.py"
+        ],
+        "s4_resolved": false,
+        "s4v2_resolved": false,
+        "s4loc_resolved": false,
+        "s4loc_steps": 38,
+        "s4loc_first_edit_step": 29,
+        "s4loc_patch_chars": 622,
+        "s4loc_reason": "tests_failed",
+        "s4loc_guards": {
+          "revert": false,
+          "step28_empty": true,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 162.02
+      },
+      {
+        "instance_id": "sympy__sympy-20438",
+        "repo": "sympy/sympy",
+        "difficulty": "15 min - 1 hour",
+        "loc_files_injected": [
+          "sympy/sets/sets.py"
+        ],
+        "s4_resolved": false,
+        "s4v2_resolved": false,
+        "s4loc_resolved": false,
+        "s4loc_steps": 40,
+        "s4loc_first_edit_step": 30,
+        "s4loc_patch_chars": 1061,
+        "s4loc_reason": "tests_failed",
+        "s4loc_guards": {
+          "revert": false,
+          "step28_empty": true,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 116.08
+      },
+      {
+        "instance_id": "sympy__sympy-21596",
+        "repo": "sympy/sympy",
+        "difficulty": "15 min - 1 hour",
+        "loc_files_injected": [
+          "sympy/sets/handlers/intersection.py"
+        ],
+        "s4_resolved": false,
+        "s4v2_resolved": false,
+        "s4loc_resolved": false,
+        "s4loc_steps": 40,
+        "s4loc_first_edit_step": 24,
+        "s4loc_patch_chars": 1779,
+        "s4loc_reason": "tests_failed",
+        "s4loc_guards": {
+          "revert": false,
+          "step28_empty": false,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 298.34
+      },
+      {
+        "instance_id": "sympy__sympy-21612",
+        "repo": "sympy/sympy",
+        "difficulty": "15 min - 1 hour",
+        "loc_files_injected": [
+          "sympy/parsing/latex/_parse_latex_antlr.py"
+        ],
+        "s4_resolved": false,
+        "s4v2_resolved": false,
+        "s4loc_resolved": false,
+        "s4loc_steps": 40,
+        "s4loc_first_edit_step": null,
+        "s4loc_patch_chars": 0,
+        "s4loc_reason": "empty_patch",
+        "s4loc_guards": {
+          "revert": false,
+          "step28_empty": true,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 286.89
+      },
+      {
+        "instance_id": "sympy__sympy-21930",
+        "repo": "sympy/sympy",
+        "difficulty": "15 min - 1 hour",
+        "loc_files_injected": [
+          "sympy/printing/latex.py"
+        ],
+        "s4_resolved": false,
+        "s4v2_resolved": false,
+        "s4loc_resolved": false,
+        "s4loc_steps": 40,
+        "s4loc_first_edit_step": 26,
+        "s4loc_patch_chars": 1139,
+        "s4loc_reason": "tests_failed",
+        "s4loc_guards": {
+          "revert": false,
+          "step28_empty": false,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 190.67
+      },
+      {
+        "instance_id": "sympy__sympy-22080",
+        "repo": "sympy/sympy",
+        "difficulty": "15 min - 1 hour",
+        "loc_files_injected": [
+          "sympy/printing/precedence.py"
+        ],
+        "s4_resolved": false,
+        "s4v2_resolved": false,
+        "s4loc_resolved": false,
+        "s4loc_steps": 40,
+        "s4loc_first_edit_step": null,
+        "s4loc_patch_chars": 0,
+        "s4loc_reason": "empty_patch",
+        "s4loc_guards": {
+          "revert": false,
+          "step28_empty": true,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 226.84
+      },
+      {
+        "instance_id": "sphinx-doc__sphinx-10673",
+        "repo": "sphinx-doc/sphinx",
+        "difficulty": "15 min - 1 hour",
+        "loc_files_injected": [
+          "sphinx/environment/adapters/toctree.py"
+        ],
+        "s4_resolved": false,
+        "s4v2_resolved": false,
+        "s4loc_resolved": false,
+        "s4loc_steps": 40,
+        "s4loc_first_edit_step": 39,
+        "s4loc_patch_chars": 1252,
+        "s4loc_reason": "tests_failed",
+        "s4loc_guards": {
+          "revert": false,
+          "step28_empty": true,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 228.94
+      },
+      {
+        "instance_id": "pylint-dev__pylint-6386",
+        "repo": "pylint-dev/pylint",
+        "difficulty": "15 min - 1 hour",
+        "loc_files_injected": [
+          "pylint/config/callback_actions.py"
+        ],
+        "s4_resolved": true,
+        "s4v2_resolved": true,
+        "s4loc_resolved": false,
+        "s4loc_steps": 40,
+        "s4loc_first_edit_step": 40,
+        "s4loc_patch_chars": 1036,
+        "s4loc_reason": "tests_failed",
+        "s4loc_guards": {
+          "revert": false,
+          "step28_empty": true,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 244.51
+      },
+      {
+        "instance_id": "sympy__sympy-23413",
+        "repo": "sympy/sympy",
+        "difficulty": "15 min - 1 hour",
+        "loc_files_injected": [
+          "sympy/polys/matrices/normalforms.py"
+        ],
+        "s4_resolved": false,
+        "s4v2_resolved": true,
+        "s4loc_resolved": false,
+        "s4loc_steps": 40,
+        "s4loc_first_edit_step": 12,
+        "s4loc_patch_chars": 0,
+        "s4loc_reason": "empty_patch",
+        "s4loc_guards": {
+          "revert": true,
+          "step28_empty": true,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 405.55
+      },
+      {
+        "instance_id": "sympy__sympy-18199",
+        "repo": "sympy/sympy",
+        "difficulty": "1-4 hours",
+        "loc_files_injected": [
+          "sympy/ntheory/residue_ntheory.py"
+        ],
+        "s4_resolved": false,
+        "s4v2_resolved": false,
+        "s4loc_resolved": false,
+        "s4loc_steps": 23,
+        "s4loc_first_edit_step": 15,
+        "s4loc_patch_chars": 606,
+        "s4loc_reason": "tests_failed",
+        "s4loc_guards": {
+          "revert": false,
+          "step28_empty": false,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 165.72
+      },
+      {
+        "instance_id": "sympy__sympy-15349",
+        "repo": "sympy/sympy",
+        "difficulty": "15 min - 1 hour",
+        "loc_files_injected": [
+          "sympy/algebras/quaternion.py"
+        ],
+        "s4_resolved": false,
+        "s4v2_resolved": true,
+        "s4loc_resolved": true,
+        "s4loc_steps": 16,
+        "s4loc_first_edit_step": 7,
+        "s4loc_patch_chars": 471,
+        "s4loc_reason": "resolved",
+        "s4loc_guards": {
+          "revert": false,
+          "step28_empty": false,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 139.82
+      },
+      {
+        "instance_id": "sympy__sympy-15599",
+        "repo": "sympy/sympy",
+        "difficulty": "15 min - 1 hour",
+        "loc_files_injected": [
+          "sympy/core/mod.py"
+        ],
+        "s4_resolved": true,
+        "s4v2_resolved": true,
+        "s4loc_resolved": false,
+        "s4loc_steps": 40,
+        "s4loc_first_edit_step": 10,
+        "s4loc_patch_chars": 0,
+        "s4loc_reason": "empty_patch",
+        "s4loc_guards": {
+          "revert": true,
+          "step28_empty": true,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 379.25
+      },
+      {
+        "instance_id": "sympy__sympy-18698",
+        "repo": "sympy/sympy",
+        "difficulty": "15 min - 1 hour",
+        "loc_files_injected": [
+          "sympy/polys/polytools.py"
+        ],
+        "s4_resolved": false,
+        "s4v2_resolved": false,
+        "s4loc_resolved": false,
+        "s4loc_steps": 40,
+        "s4loc_first_edit_step": 37,
+        "s4loc_patch_chars": 880,
+        "s4loc_reason": "tests_failed",
+        "s4loc_guards": {
+          "revert": false,
+          "step28_empty": true,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 194.16
+      },
+      {
+        "instance_id": "sympy__sympy-19040",
+        "repo": "sympy/sympy",
+        "difficulty": "15 min - 1 hour",
+        "loc_files_injected": [],
+        "s4_resolved": false,
+        "s4v2_resolved": false,
+        "s4loc_resolved": false,
+        "s4loc_steps": 40,
+        "s4loc_first_edit_step": null,
+        "s4loc_patch_chars": 0,
+        "s4loc_reason": "empty_patch",
+        "s4loc_guards": {
+          "revert": false,
+          "step28_empty": true,
+          "finish_empty_retry": false
+        },
+        "s4loc_wall_s": 104.27
+      }
+    ]
+  },
+  "track4b_holdout50_and_n100": {
+    "holdout50_manifest_summary": {
+      "n_tasks": 50,
+      "disjoint_from_m50_verified": true,
+      "by_repo": {
+        "sympy/sympy": 7,
+        "django/django": 43
+      },
+      "by_difficulty": {
+        "15 min - 1 hour": 27,
+        "<15 min fix": 16,
+        "1-4 hours": 7
+      }
+    },
+    "holdout50_pass1_s1v2": {
+      "resolved": 33,
+      "total": 50,
+      "rate_pct": 66.0,
+      "wilson_95_ci_pct": [
+        52.15,
+        77.56
+      ],
+      "empty_patch_count": 3,
+      "revert_guard_triggers": 0,
+      "step28_empty_triggers": 0,
+      "finish_empty_retry_triggers": 0,
+      "test_patch_conflicts": 0,
+      "http_500_total": 0,
+      "mean_steps": 23.7,
+      "total_wall_s": 3942.2,
+      "agg_tok_s": 124.08,
+      "dspark_acceptance_rate": 0.5769,
+      "prefix_cache_hit_ratio": 0.9467,
+      "est_energy_kj": 781.81
+    },
+    "holdout50_pass2_s4": {
+      "resolved": 5,
+      "total": 17,
+      "rate_pct": 29.41,
+      "wilson_95_ci_pct": [
+        13.28,
+        53.13
+      ],
+      "empty_patch_count": 1,
+      "revert_guard_triggers": 0,
+      "step28_empty_triggers": 0,
+      "finish_empty_retry_triggers": 0,
+      "test_patch_conflicts": 0,
+      "http_500_total": 0,
+      "mean_steps": 36.41,
+      "total_wall_s": 3056.9,
+      "agg_tok_s": 127.57,
+      "dspark_acceptance_rate": 0.6076,
+      "prefix_cache_hit_ratio": 0.9579,
+      "est_energy_kj": 610.97
+    },
+    "holdout50_pass2_rescued_ids": [
+      "sympy__sympy-19495",
+      "django__django-16454",
+      "django__django-17084",
+      "django__django-15973",
+      "django__django-16032"
+    ],
+    "holdout50_twotier": {
+      "resolved": 38,
+      "total": 50,
+      "rate_pct": 76.0,
+      "wilson_95_ci_pct": [
+        62.59,
+        85.7
+      ],
+      "kj_per_solve": 36.65,
+      "by_repo": {
+        "sympy/sympy": {
+          "p1_resolved": 6,
+          "tt_resolved": 7,
+          "total": 7
+        },
+        "django/django": {
+          "p1_resolved": 27,
+          "tt_resolved": 31,
+          "total": 43
+        }
+      },
+      "mcnemar_twotier_vs_pass1": {
+        "n": 50,
+        "base_resolved": 33,
+        "cand_resolved": 38,
+        "delta_pp": 10.0,
+        "both_pass": 33,
+        "cand_only_wins": 5,
+        "base_only_wins": 0,
+        "both_fail": 12,
+        "mcnemar_exact_p": 0.0625
+      }
+    },
+    "holdout50_by_difficulty": {
+      "15 min - 1 hour": {
+        "p1_resolved": 16,
+        "tt_resolved": 20,
+        "total": 27
+      },
+      "<15 min fix": {
+        "p1_resolved": 14,
+        "tt_resolved": 15,
+        "total": 16
+      },
+      "1-4 hours": {
+        "p1_resolved": 3,
+        "tt_resolved": 3,
+        "total": 7
+      }
+    },
+    "m50_by_difficulty": {
+      "<15 min fix": {
+        "p1_resolved": 15,
+        "tt_resolved": 16,
+        "total": 18
+      },
+      "15 min - 1 hour": {
+        "p1_resolved": 15,
+        "tt_resolved": 18,
+        "total": 29
+      },
+      "1-4 hours": {
+        "p1_resolved": 1,
+        "tt_resolved": 2,
+        "total": 3
+      }
+    },
+    "combined_n100": {
+      "pass1_resolved": 64,
+      "pass1_total": 100,
+      "pass1_rate_pct": 64.0,
+      "pass1_wilson_95_ci_pct": [
+        54.24,
+        72.73
+      ],
+      "twotier_resolved": 74,
+      "twotier_total": 100,
+      "twotier_rate_pct": 74.0,
+      "twotier_wilson_95_ci_pct": [
+        64.63,
+        81.6
+      ],
+      "kj_per_solve": 44.29,
+      "by_repo": {
+        "django/django": {
+          "p1_resolved": 39,
+          "tt_resolved": 46,
+          "total": 59
+        },
+        "sympy/sympy": {
+          "p1_resolved": 21,
+          "tt_resolved": 23,
+          "total": 35
+        },
+        "sphinx-doc/sphinx": {
+          "p1_resolved": 3,
+          "tt_resolved": 3,
+          "total": 4
+        },
+        "pylint-dev/pylint": {
+          "p1_resolved": 0,
+          "tt_resolved": 1,
+          "total": 1
+        },
+        "pallets/flask": {
+          "p1_resolved": 1,
+          "tt_resolved": 1,
+          "total": 1
+        }
+      },
+      "by_difficulty": {
+        "<15 min fix": {
+          "p1_resolved": 29,
+          "tt_resolved": 31,
+          "total": 34
+        },
+        "15 min - 1 hour": {
+          "p1_resolved": 31,
+          "tt_resolved": 38,
+          "total": 56
+        },
+        "1-4 hours": {
+          "p1_resolved": 4,
+          "tt_resolved": 5,
+          "total": 10
+        }
+      },
+      "mcnemar_twotier_vs_pass1": {
+        "n": 100,
+        "base_resolved": 64,
+        "cand_resolved": 74,
+        "delta_pp": 10.0,
+        "both_pass": 64,
+        "cand_only_wins": 10,
+        "base_only_wins": 0,
+        "both_fail": 26,
+        "mcnemar_exact_p": 0.001953
+      }
+    },
+    "gpu_guard": {
+      "peak_junction_c": 82.0,
+      "peak_mem_c": 84.0,
+      "min_vram_free_mib": 1920.95,
+      "mean_power_w": 121.35,
+      "thermal_pauses": 0,
+      "thermal_pause_total_s": 0.0
+    }
+  },
+  "track4c_stageB3_hermes_auto_escalate_smoke": {
+    "overall_pass": true,
+    "unit_tests_12_pass": true,
+    "escalate_after_step": 20,
+    "total_steps": 25,
+    "pre_escalation_minimal_ok": true,
+    "post_escalation_high_ok": true,
+    "transition_at_exact_step_20": true,
+    "tests_pass": true,
+    "final_test_output": "EXIT_CODE=0\nSTAGE_B3_TESTS_PASSED",
+    "empty_final_replies": 0,
+    "sum_prompt_n": 5518,
+    "sum_cache_n": 42003,
+    "prefix_cache_hit_ratio": 0.8839,
+    "min_vram_free_mib": 1935.11,
+    "peak_junction_c": 73.0,
+    "gpu_start": {
+      "vram_used_mib": 14053.87,
+      "vram_free_mib": 2250.13,
+      "junction_c": 52.0,
+      "power_w": 46.0
+    },
+    "gpu_end": {
+      "vram_used_mib": 14368.89,
+      "vram_free_mib": 1935.11,
+      "junction_c": 71.0,
+      "power_w": 50.0
+    },
+    "step19_pre_transition": {
+      "step": 19,
+      "reason": "effort=minimal,budget=2048;max_tokens=1024->3584;coding_step=19/40,edit_nudge",
+      "effective_effort": "minimal",
+      "effective_temp": 0.0,
+      "effective_top_p": null,
+      "effective_max_tokens": 3584,
+      "effective_budget": 2048,
+      "n_tool_calls": 1,
+      "content_len": 0,
+      "reasoning_len": 0,
+      "prompt_n": 101,
+      "cache_n": 2633,
+      "predicted_n": 41,
+      "tg_tok_s": 174.46,
+      "wall_s": 0.422,
+      "gpu": {
+        "vram_used_mib": 14343.96,
+        "vram_free_mib": 1960.04,
+        "junction_c": 67.0,
+        "power_w": 169.0
+      }
+    },
+    "step20_transition": {
+      "step": 20,
+      "reason": "auto_escalate=minimal->high@step20;effort=high,budget=2048;temp=0->0.6;max_tokens=1024->3584;coding_step=20/40,edit_nudge",
+      "effective_effort": "high",
+      "effective_temp": 0.6,
+      "effective_top_p": 0.95,
+      "effective_max_tokens": 3584,
+      "effective_budget": 2048,
+      "n_tool_calls": 1,
+      "content_len": 0,
+      "reasoning_len": 0,
+      "prompt_n": 2875,
+      "cache_n": 0,
+      "predicted_n": 41,
+      "tg_tok_s": 173.21,
+      "wall_s": 1.576,
+      "gpu": {
+        "vram_used_mib": 14368.87,
+        "vram_free_mib": 1935.13,
+        "junction_c": 73.0,
+        "power_w": 204.0
+      }
+    },
+    "step21_post_transition": {
+      "step": 21,
+      "reason": "auto_escalate=minimal->high@step21;effort=high,budget=2048;temp=0->0.6;max_tokens=1024->3584;coding_step=21/40,edit_nudge",
+      "effective_effort": "high",
+      "effective_temp": 0.6,
+      "effective_top_p": 0.95,
+      "effective_max_tokens": 3584,
+      "effective_budget": 2048,
+      "n_tool_calls": 1,
+      "content_len": 0,
+      "reasoning_len": 688,
+      "prompt_n": 143,
+      "cache_n": 2915,
+      "predicted_n": 404,
+      "tg_tok_s": 165.74,
+      "wall_s": 2.644,
+      "gpu": {
+        "vram_used_mib": 14368.87,
+        "vram_free_mib": 1935.13,
+        "junction_c": 71.0,
+        "power_w": 205.0
+      }
+    },
+    "plugin_default_decision": "KEEP_OPT_IN_V0_4_0",
+    "rationale": "Exact step-20 transition verified (overall_pass=True, 88.39% cache hit, 12/12 unit tests), but switching reasoning_effort in Inkling-2's system header triggers a one-time full KV re-prefill at step 20 (pn=2875, cn=0), so keeping auto_escalate_coding_effort=false opt-in avoids unexpected long-context re-prefill spikes in default Hermes sessions."
+  }
+}
