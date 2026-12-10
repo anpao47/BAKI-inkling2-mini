@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Pure-Python unit tests for `baki-inkling-budget` v0.3.0 middleware."""
+"""Pure-Python unit tests for `baki-inkling-budget` v0.4.0 middleware."""
 
 from __future__ import annotations
 
 import copy
 import importlib.util
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -95,6 +96,8 @@ class TestBakiInklingBudgetV030(unittest.TestCase):
             "coding_step_budget": 40,
             "coding_step_nudge_after": 16,
             "coding_step_urgent_after": 26,
+            "auto_escalate_coding_effort": False,
+            "auto_escalate_after_step": 20,
         }
         s.update(overrides)
         return s
@@ -413,6 +416,207 @@ class TestBakiInklingBudgetV030(unittest.TestCase):
         self.assertEqual(out["top_p"], 0.95)
         self.assertEqual(out["max_tokens"], 5632)
         self.assertEqual(out["extra_body"]["reasoning_budget_tokens"], 4096)
+
+    def test_v040_shell_file_edit_detection_and_false_positive_guards(self) -> None:
+        # True positives: clear in-place edits outside /tmp/
+        positives = [
+            "sed -i 's/foo/bar/g' sympy/core/expr.py",
+            "sed -i'' -e 's/a/b/' django/db/models/query.py",
+            "perl -pi -e 's/old/new/g' src/app.py",
+            "git apply /tmp/fix.patch",
+            "patch -p1 < /tmp/fix.diff",
+            "echo 'x = 1' | tee pkg/config.py",
+            "python -c \"open('sympy/simplify/simplify.py', 'w').write(src)\"",
+            "python -c \"from pathlib import Path; Path('django/forms/fields.py').write_text(txt)\"",
+            "cat << 'EOF' > src/fix.py\nprint(1)\nEOF",
+            "echo '# note' >> pkg/mod.py",
+        ]
+        for cmd in positives:
+            self.assertTrue(MOD._is_shell_file_edit_command(cmd), f"Expected edit=True for: {cmd}")
+
+        # False-positive guards: read-only commands, fd redirects, /dev/null, and /tmp/ scratch scripts
+        negatives = [
+            "pytest tests/test_core.py -q",
+            "python -m pytest sympy/core/tests/test_expr.py 2>&1 | tail -n 40",
+            "git status --short",
+            "git diff",
+            "git log -n 5 --oneline",
+            "grep -rn 'def solve' sympy/",
+            "cat sympy/core/expr.py",
+            "cat << 'EOF' > /tmp/repro.py\nimport sympy\nprint(sympy.Symbol('x'))\nEOF",
+            "python -c \"open('/tmp/repro.py', 'w').write('print(1)')\"",
+            "python -c \"from pathlib import Path; Path('/tmp/out.txt').write_text('ok')\"",
+            "sed -i 's/a/b/' /tmp/repro.py",
+            "git apply --check /tmp/fix.patch",
+            "patch --dry-run -p1 < /tmp/fix.diff",
+            "python -c \"print(5 > 3)\" >/dev/null 2>&1",
+            "echo ok | tee /tmp/debug.log",
+        ]
+        for cmd in negatives:
+            self.assertFalse(MOD._is_shell_file_edit_command(cmd), f"Expected edit=False for: {cmd}")
+
+        # Malformed JSON arguments in shell tool call must never crash
+        self.assertFalse(
+            MOD._tool_call_edits_file(
+                {"function": {"name": "run_shell", "arguments": "{malformed json"}}
+            )
+        )
+
+    def test_v040_shell_edit_suppresses_nudge_with_strict_kv_prefix_invariance(self) -> None:
+        coding_tools = [_fn_tool("run_shell"), _fn_tool("read_file"), _fn_tool("search_code")]
+        settings = self._base_settings(coding_step_nudge_mode="auto")
+
+        # Build a 20-step history where step 12 edits a repo file via run_shell (sed -i),
+        # while step 5 only writes a scratch script to /tmp/repro.py.
+        def build_steps(n_steps: int) -> list[dict[str, Any]]:
+            msgs: list[dict[str, Any]] = [
+                {"role": "system", "content": "You are a coding agent."},
+                {"role": "user", "content": "Fix sympy bug."},
+            ]
+            for k in range(1, n_steps + 1):
+                if k == 5:
+                    tname, args = "run_shell", json.dumps({"command": "cat << 'EOF' > /tmp/repro.py\nprint(1)\nEOF"})
+                elif k == 12:
+                    tname, args = "run_shell", json.dumps({"command": "sed -i 's/old/new/' sympy/core/expr.py"})
+                else:
+                    tname, args = "run_shell", json.dumps({"command": "pytest sympy/core/tests/test_expr.py 2>&1"})
+                msgs.append(
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {"id": f"c_{k}", "type": "function", "function": {"name": tname, "arguments": args}}
+                        ],
+                    }
+                )
+                msgs.append({"role": "tool", "tool_call_id": f"c_{k}", "name": tname, "content": f"out_{k}"})
+            return msgs
+
+        # Confirm /tmp/ script alone does NOT suppress nudge at step 16
+        msgs_tmp_only = build_steps(16)
+        msgs_tmp_only[2 + (12 - 1) * 2]["tool_calls"][0]["function"]["arguments"] = json.dumps(
+            {"command": "git diff"}
+        )
+        res_tmp = MOD.apply_inkling_budget_policy(
+            {"model": "Inkling-2-Mini", "messages": msgs_tmp_only, "tools": coding_tools},
+            settings=settings,
+        )
+        assert res_tmp is not None
+        self.assertIn("coding_step=16/40,edit_nudge", res_tmp["reason"])
+
+        # Confirm shell repo edit at step 12 DOES suppress nudge at step 16 & 20,
+        # AND every step k -> k+1 is a 100% byte-exact prefix extension!
+        prev_out = None
+        for k in (5, 11, 12, 16, 20):
+            out = MOD.apply_inkling_budget_policy(
+                {"model": "Inkling-2-Mini", "messages": build_steps(k), "tools": coding_tools},
+                settings=settings,
+            )
+            assert out is not None
+            cur_msgs = out["request"]["messages"]
+            if prev_out is not None:
+                self.assertEqual(cur_msgs[: len(prev_out)], prev_out, f"Prefix invariance broke at step {k}")
+            prev_out = cur_msgs
+            if k >= 16:
+                self.assertNotIn("edit_nudge", out["reason"])
+                self.assertNotIn("not edited", cur_msgs[-1]["content"])
+
+    def test_v040_opt_in_auto_escalate_coding_effort(self) -> None:
+        coding_tools = [_fn_tool("read_file"), _fn_tool("edit_file"), _fn_tool("run_shell")]
+
+        # 1. Default settings: auto_escalate_coding_effort is False
+        default_s = MOD._read_settings(_MockCtx({}))
+        self.assertFalse(default_s["auto_escalate_coding_effort"])
+        self.assertEqual(default_s["auto_escalate_after_step"], 20)
+
+        # Off by default -> step 22 minimal stays minimal (no escalation, temp=0 untouched)
+        res_off = MOD.apply_inkling_budget_policy(
+            {
+                "model": "Inkling-2-Mini",
+                "messages": _make_tool_history(22),
+                "tools": coding_tools,
+                "reasoning_effort": "minimal",
+                "temperature": 0.0,
+                "max_tokens": 1024,
+            },
+            settings=default_s,
+        )
+        assert res_off is not None
+        self.assertEqual(res_off["request"]["reasoning_effort"], "minimal")
+        self.assertEqual(res_off["request"]["temperature"], 0.0)
+        self.assertNotIn("auto_escalate", res_off["reason"])
+
+        # 2. Opt-in enabled: does NOT fire at step 19 (< 20)
+        opt_in_s = self._base_settings(auto_escalate_coding_effort=True, auto_escalate_after_step=20)
+        res_19 = MOD.apply_inkling_budget_policy(
+            {
+                "model": "Inkling-2-Mini",
+                "messages": _make_tool_history(19),
+                "tools": coding_tools,
+                "reasoning_effort": "minimal",
+                "temperature": 0.0,
+                "max_tokens": 1024,
+            },
+            settings=opt_in_s,
+        )
+        assert res_19 is not None
+        self.assertEqual(res_19["request"]["reasoning_effort"], "minimal")
+        self.assertNotIn("auto_escalate", res_19["reason"])
+
+        # 3. Opt-in enabled: fires at step 20 (>= 20) -> high, budget=2048, temp=0->0.6, max_tokens=3584
+        res_20 = MOD.apply_inkling_budget_policy(
+            {
+                "model": "Inkling-2-Mini",
+                "messages": _make_tool_history(20),
+                "tools": coding_tools,
+                "reasoning_effort": "minimal",
+                "temperature": 0.0,
+                "max_tokens": 1024,
+            },
+            settings=opt_in_s,
+        )
+        assert res_20 is not None
+        req20 = res_20["request"]
+        self.assertEqual(req20["reasoning_effort"], "high")
+        self.assertEqual(req20["extra_body"]["reasoning_effort"], "high")
+        self.assertEqual(req20["extra_body"]["reasoning_budget_tokens"], 2048)
+        self.assertEqual(req20["temperature"], 0.6)
+        self.assertEqual(req20["top_p"], 0.95)
+        self.assertEqual(req20["max_tokens"], 3584)
+        self.assertIn("auto_escalate=minimal->high@step20", res_20["reason"])
+
+        # 4. Non-coding tools -> does NOT escalate even at step 25
+        res_noncode = MOD.apply_inkling_budget_policy(
+            {
+                "model": "Inkling-2-Mini",
+                "messages": _make_tool_history(25, tool_name="web_search"),
+                "tools": [_fn_tool("web_search"), _fn_tool("memory")],
+                "reasoning_effort": "minimal",
+                "temperature": 0.0,
+            },
+            settings=opt_in_s,
+        )
+        assert res_noncode is not None
+        self.assertEqual(res_noncode["request"]["reasoning_effort"], "minimal")
+        self.assertNotIn("auto_escalate", res_noncode["reason"])
+
+        # 5. New user turn resets step count -> does NOT escalate
+        msgs_new_turn = _make_tool_history(25) + [
+            {"role": "assistant", "content": "Done with turn 1."},
+            {"role": "user", "content": "Now fix something small."},
+        ]
+        res_turn2 = MOD.apply_inkling_budget_policy(
+            {
+                "model": "Inkling-2-Mini",
+                "messages": msgs_new_turn,
+                "tools": coding_tools,
+                "reasoning_effort": "minimal",
+            },
+            settings=opt_in_s,
+        )
+        assert res_turn2 is not None
+        self.assertEqual(res_turn2["request"]["reasoning_effort"], "minimal")
+        self.assertNotIn("auto_escalate", res_turn2["reason"])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,263 @@
+From c8a71e247fc8642477870e7ee94617975180042f Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Thu, 10 Dec 2026 01:57:15 -0500
+Subject: [PATCH] dspark: greedy fast-path (prune anchor lm_head row, bypass
+ unused draw() & n_blocks=1 copies, greedy backend sampler)
+
+---
+ common/speculative.cpp | 44 ++++++++++++++++++--------
+ src/models/dspark.cpp  | 72 +++++++++++++++++++++++++++++++-----------
+ 2 files changed, 83 insertions(+), 33 deletions(-)
+
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index db54aef53..5d4bf1fa3 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -1029,6 +1029,7 @@ protected:
+         bool    backend_sampling; // the block logits can be sampled on the backend
+         bool    dev_features;     // the target features can come from the target's device buffer
+         bool    nextn_masked;     // h_nextn is only read at the output rows
++        bool    greedy_sampler = false; // only argmax token id is needed (DSpark greedy mode)
+     };
+ 
+     common_speculative_impl_draft_dflash(const common_params_speculative & params, uint32_t n_seq,
+@@ -1093,8 +1094,12 @@ protected:
+         for (auto & s : smpls) {
+             common_params_sampling sparams;
+             sparams.no_perf  = false;
+-            sparams.top_k    = 10;
+-            sparams.samplers = { COMMON_SAMPLER_TYPE_TOP_K };
++            if (opt.greedy_sampler) {
++                sparams.samplers = {};
++            } else {
++                sparams.top_k    = 10;
++                sparams.samplers = { COMMON_SAMPLER_TYPE_TOP_K };
++            }
+             s.reset(common_sampler_init(model_dft, sparams));
+         }
+ 
+@@ -1103,7 +1108,11 @@ protected:
+         if (this->params.backend_sampling && opt.backend_sampling) {
+             for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+                 llama_sampler * chain = llama_sampler_chain_init(llama_sampler_chain_default_params());
+-                llama_sampler_chain_add(chain, llama_sampler_init_top_k(10));
++                if (opt.greedy_sampler) {
++                    llama_sampler_chain_add(chain, llama_sampler_init_greedy());
++                } else {
++                    llama_sampler_chain_add(chain, llama_sampler_init_top_k(10));
++                }
+ 
+                 if (!llama_set_sampler(ctx_dft, seq_id, chain)) {
+                     SPC_WRN("backend offload failed for seq_id=%d; using CPU sampler\n", (int) seq_id);
+@@ -1432,6 +1441,7 @@ struct common_speculative_impl_draft_dspark final : public common_speculative_im
+             /* .backend_sampling = */ true,
+             /* .dev_features     = */ true,
+             /* .nextn_masked     = */ !has_markov_context,
++            /* .greedy_sampler   = */ !this->params.probabilistic,
+         });
+     }
+ 
+@@ -1523,7 +1533,8 @@ public:
+             i_block_beg[seq_id] = batch.size();
+             n_block    [seq_id] = n_block_tokens;
+             for (int32_t i = 0; i < n_block_tokens; ++i) {
+-                const int32_t idx = batch.add(i == 0 ? dp.id_last : mask_token_id, n + i, seq_id, true);
++                const bool need_logits = sampled[seq_id] || sample_from_anchor || i > 0;
++                const int32_t idx = batch.add(i == 0 ? dp.id_last : mask_token_id, n + i, seq_id, need_logits);
+                 if (state) {
+                     // reserved up front, so the views of the earlier tokens stay valid
+                     GGML_ASSERT(block_state.size() + n_embd_dec <= block_state.capacity());
+@@ -1603,17 +1614,22 @@ public:
+                     break;
+                 }
+ 
+-                common_sampler_sample(smpl, ctx_dft, idx, true);
+-
+-                const auto * cur_p = common_sampler_get_candidates(smpl, true);
+-
+-                for (int k = 0; k < std::min(3, (int) cur_p->size); ++k) {
+-                    LOG_DBG(" - seq_id %d, draft candidate %3d, pos %3d: %6d (%8.3f) '%s'\n",
+-                            seq_id, k, i, cur_p->data[k].id, cur_p->data[k].p,
+-                            common_token_to_piece(ctx_dft, cur_p->data[k].id).c_str());
++                llama_token id = LLAMA_TOKEN_NULL;
++                if (backend_chains[seq_id] != nullptr && !params.probabilistic) {
++                    llama_synchronize(ctx_dft);
++                    id = llama_get_sampled_token_ith(ctx_dft, idx);
++                }
++                if (id == LLAMA_TOKEN_NULL) {
++                    id = common_sampler_sample(smpl, ctx_dft, idx, true);
++                    const auto * cur_p = common_sampler_get_candidates(smpl, true);
++                    if (cur_p && cur_p->size > 0) {
++                        for (int k = 0; k < std::min(3, (int) cur_p->size); ++k) {
++                            LOG_DBG(" - seq_id %d, draft candidate %3d, pos %3d: %6d (%8.3f) '%s'\n",
++                                    seq_id, k, i, cur_p->data[k].id, cur_p->data[k].p,
++                                    common_token_to_piece(ctx_dft, cur_p->data[k].id).c_str());
++                        }
++                    }
+                 }
+-
+-                const llama_token id = cur_p->data[0].id;
+ 
+                 common_sampler_accept(smpl, id, true);
+ 
+diff --git a/src/models/dspark.cpp b/src/models/dspark.cpp
+index 012d42bf3..9e658e413 100644
+--- a/src/models/dspark.cpp
++++ b/src/models/dspark.cpp
+@@ -244,9 +244,9 @@ static void build_dspark_markov_head(llm_graph_context & g, const llama_model &
+     const bool is_rnn = model.dspark_joint_proj != nullptr;
+     GGML_ASSERT(!is_rnn || hidden != nullptr);
+ 
+-    ggml_tensor * base = res->t_logits; // [n_vocab, n_tokens]
++    ggml_tensor * base = res->t_logits; // [n_vocab, n_out]
+     const int64_t n_vocab = base->ne[0];
+-    const int64_t n_tok   = base->ne[1];
++    const int64_t n_tok   = tokens->ne[0];
+ 
+     const auto it = model.gguf_kv.find("dflash.block_size");
+     GGML_ASSERT(it != model.gguf_kv.end() && "DSpark draft requires 'dflash.block_size' in GGUF metadata");
+@@ -266,17 +266,28 @@ static void build_dspark_markov_head(llm_graph_context & g, const llama_model &
+         return;
+     }
+ 
++    // Greedy fast path: anchor row logits were pruned before lm_head (base holds only draft rows 1..block_drafts-1)
++    // and probabilistic draw() / h_nextn outputs are not requested by the caller.
++    const bool skip_anchor_logits = !sample_from_anchor && !has_conf &&
++        n_blocks == 1 && block_drafts > 1 && base->ne[1] == block_drafts - 1;
++    const bool use_draw = (rnn_state != nullptr) && !skip_anchor_logits;
++
+     // anchor (committed last) token of every block: token 0 of each block, i.e. a strided view
+     const size_t token_stride = (size_t) block_drafts * tokens->nb[0];
+-    const size_t base_stride = (size_t) block_drafts * base->nb[1];
++    const size_t base_stride = (size_t) (skip_anchor_logits ? (block_drafts - 1) : block_drafts) * base->nb[1];
+ 
+-    ggml_tensor * prev = ggml_view_2d(ctx0, tokens, 1, n_blocks, token_stride, 0);
+-    prev = ggml_cont_1d(ctx0, prev, n_blocks);
++    ggml_tensor * prev = (n_blocks == 1)
++        ? ggml_view_1d(ctx0, tokens, 1, 0)
++        : ggml_cont_1d(ctx0, ggml_view_2d(ctx0, tokens, 1, n_blocks, token_stride, 0), n_blocks);
+ 
+     const int64_t n_embd = g.hparams.n_embd;
+ 
+     // n_rows values from offset off of the state at block position i, [n_rows, n_blocks]
+     const auto state_rows = [&](int64_t n_rows, int64_t off, int64_t i) {
++        if (n_blocks == 1) {
++            return ggml_view_2d(ctx0, rnn_state, n_rows, 1, (size_t) n_rows * ggml_element_size(rnn_state),
++                    i*rnn_state->nb[1] + off*ggml_element_size(rnn_state));
++        }
+         return ggml_cont(ctx0, ggml_view_2d(ctx0, rnn_state, n_rows, n_blocks, (size_t) block_drafts * rnn_state->nb[1],
+                 i*rnn_state->nb[1] + off*ggml_element_size(rnn_state)));
+     };
+@@ -288,7 +299,7 @@ static void build_dspark_markov_head(llm_graph_context & g, const llama_model &
+         // the anchor row holds f_rnn, so it cannot be a draft row
+         GGML_ASSERT(!has_conf && !sample_from_anchor && rnn_state->ne[0] == n_embd);
+         f_rnn = state_rows(n_embd, 0, 0);
+-        if (block_drafts > i_draft_beg) {
++        if (use_draw && block_drafts > i_draft_beg) {
+             inv_temp  = state_rows(1, 1, i_draft_beg);
+             is_greedy = ggml_scale_bias(ctx0, ggml_step(ctx0, inv_temp), -1.0f, 1.0f);
+         }
+@@ -334,13 +345,15 @@ static void build_dspark_markov_head(llm_graph_context & g, const llama_model &
+     ggml_tensor * cat_conf = nullptr;
+     ggml_tensor * cat_draw = nullptr;
+ 
+-    if (!sample_from_anchor) {
++    if (!sample_from_anchor && !skip_anchor_logits) {
+         // bonus anchor slot: pass the logits through unbiased, pad the (unread) confidence column
+-        cat = ggml_cont(ctx0, ggml_view_2d(ctx0, base, n_vocab, n_blocks, base_stride, 0));
++        cat = (n_blocks == 1)
++            ? ggml_view_2d(ctx0, base, n_vocab, 1, base->nb[1], 0)
++            : ggml_cont(ctx0, ggml_view_2d(ctx0, base, n_vocab, n_blocks, base_stride, 0));
+         if (has_conf) {
+             cat_conf = ggml_sigmoid(ctx0, ggml_view_2d(ctx0, base, 1, n_blocks, base_stride, 0));
+         }
+-        if (rnn_state) {
++        if (use_draw) {
+             cat_draw = ggml_fill(ctx0, ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, n_embd, n_blocks), 0.0f);
+         }
+     }
+@@ -359,15 +372,20 @@ static void build_dspark_markov_head(llm_graph_context & g, const llama_model &
+                 state = ggml_fill(ctx0, ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, rank, n_blocks), 0.0f);
+             }
+ 
+-            ggml_tensor * hidden_i = ggml_view_2d(ctx0, hidden, hidden->ne[0], n_blocks,
+-                                                  (size_t) block_drafts * hidden->nb[1], i*hidden->nb[1]);
+-            ggml_tensor * joint = ggml_concat(ctx0, ggml_concat(ctx0, state, w1_prev, 0), ggml_cont(ctx0, hidden_i), 0);
++            ggml_tensor * hidden_i = (n_blocks == 1)
++                ? ggml_view_2d(ctx0, hidden, hidden->ne[0], 1, hidden->nb[1], i*hidden->nb[1])
++                : ggml_cont(ctx0, ggml_view_2d(ctx0, hidden, hidden->ne[0], n_blocks,
++                                               (size_t) block_drafts * hidden->nb[1], i*hidden->nb[1]));
++            ggml_tensor * joint = ggml_concat(ctx0, ggml_concat(ctx0, state, w1_prev, 0), hidden_i, 0);
+             if (f_rnn) {
+                 joint = ggml_concat(ctx0, joint, f_rnn, 0);
+             }
+             joint = ggml_add(ctx0, g.build_lora_mm(model.dspark_joint_proj, joint), model.dspark_joint_proj_b); // [3R, n_blocks]
+ 
+             const auto chunk = [&](int64_t k) {
++                if (n_blocks == 1) {
++                    return ggml_view_2d(ctx0, joint, rank, 1, (size_t) rank * ggml_element_size(joint), k*rank*ggml_element_size(joint));
++                }
+                 return ggml_cont(ctx0, ggml_view_2d(ctx0, joint, rank, n_blocks, joint->nb[1], k*rank*ggml_element_size(joint)));
+             };
+             ggml_tensor * gate = ggml_sigmoid(ctx0, chunk(0));
+@@ -393,7 +411,8 @@ static void build_dspark_markov_head(llm_graph_context & g, const llama_model &
+         }
+ 
+         // position i of every block: strided view [n_vocab, n_blocks]
+-        ggml_tensor * base_i = ggml_view_2d(ctx0, base, n_vocab, n_blocks, base_stride, i*base->nb[1]);
++        const int64_t base_col = skip_anchor_logits ? (i - i_draft_beg) : i;
++        ggml_tensor * base_i = ggml_view_2d(ctx0, base, n_vocab, n_blocks, base_stride, base_col*base->nb[1]);
+         ggml_tensor * col    = ggml_add(ctx0, base_i, bias);
+         if (softcap > 0.0f) {
+             col = ggml_scale(ctx0, ggml_tanh(ctx0, ggml_scale(ctx0, col, 1.0f/softcap)), softcap);
+@@ -417,7 +436,7 @@ static void build_dspark_markov_head(llm_graph_context & g, const llama_model &
+             cat_conf = cat_conf ? ggml_concat(ctx0, cat_conf, conf, 1) : conf;
+         }
+ 
+-        if (rnn_state) {
++        if (use_draw) {
+             ggml_tensor * packed = draw(col, i, prev);
+             cat_draw = cat_draw ? ggml_concat(ctx0, cat_draw, packed, 1) : packed;
+         } else if (i + 1 < block_drafts) {
+@@ -433,10 +452,15 @@ static void build_dspark_markov_head(llm_graph_context & g, const llama_model &
+         ggml_build_forward_expand(g.gf, res->t_h_nextn);
+     }
+ 
+-    // cat is position-major; restore ubatch block-major order
+-    ggml_tensor * out = ggml_reshape_3d(ctx0, cat, n_vocab, n_blocks, block_drafts);
+-    out = ggml_cont(ctx0, ggml_permute(ctx0, out, 0, 2, 1, 3)); // [n_vocab, block_drafts, n_blocks]
+-    out = ggml_reshape_2d(ctx0, out, n_vocab, n_tok);
++    // cat is position-major; restore ubatch block-major order (already contiguous when n_blocks == 1)
++    ggml_tensor * out = nullptr;
++    if (n_blocks == 1) {
++        out = cat;
++    } else {
++        out = ggml_reshape_3d(ctx0, cat, n_vocab, n_blocks, block_drafts);
++        out = ggml_cont(ctx0, ggml_permute(ctx0, out, 0, 2, 1, 3)); // [n_vocab, block_drafts, n_blocks]
++        out = ggml_reshape_2d(ctx0, out, n_vocab, n_tok);
++    }
+ 
+     if (has_conf) {
+         ggml_tensor * conf = ggml_reshape_3d(ctx0, cat_conf, 1, n_blocks, block_drafts);
+@@ -485,7 +509,17 @@ llama_model_dflash::graph_dspark::graph_dspark(const llm_graph_params & params)
+ 
+     ggml_tensor * cur = build_layers(inp_tokens);
+ 
+-    build_logits(cur);
++    const auto it_anchor = model.gguf_kv.find("dflash.sample_from_anchor");
++    const bool sample_from_anchor = it_anchor == model.gguf_kv.end() || it_anchor->second == "true";
++    const bool has_conf = model.dspark_conf_proj != nullptr;
++    const int64_t n_blocks = ubatch.n_seqs_unq;
++    const int64_t block_drafts = n_blocks > 0 ? n_tokens / n_blocks : 0;
++    const bool skip_anchor_logits = !sample_from_anchor && !has_conf &&
++        n_blocks == 1 && block_drafts > 1 && n_outputs == block_drafts - 1;
++    ggml_tensor * cur_logits = skip_anchor_logits
++        ? ggml_view_2d(ctx0, cur, cur->ne[0], block_drafts - 1, cur->nb[1], cur->nb[1])
++        : cur;
++    build_logits(cur_logits);
+ 
+     // bias the draft logits with the Markov head
+     if (!hparams.dspark_f_rnn) {
+-- 
+2.43.0
+

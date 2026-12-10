@@ -1,5 +1,5 @@
 name: baki-inkling-budget
-version: "0.3.0"
+version: "0.4.0"
 manifest_version: 2
 description: >
   Automatically enforces BAKI empirically validated thinking-budget, sampling,
@@ -7,9 +7,10 @@ description: >
   routes via Hermes llm_request middleware: injects native llama.cpp
   reasoning_budget_tokens + reasoning_budget_message per reasoning_effort tier,
   guarantees answer-token headroom in max_tokens, upgrades greedy temperature=0
-  to 0.6/0.95 on medium/high tiers, and automatically activates prefix-cache-safe
-  two-stage coding step-budget nudging (40/16/26) only when coding/edit tools are
-  attached (Track 2 SWE-bench Verified 62.0% minimal / 72.0% two-tier).
+  to 0.6/0.95 on medium/high tiers, automatically activates prefix-cache-safe
+  two-stage coding step-budget nudging (40/16/26) with shell/terminal file-edit
+  detection when coding tools are attached, and supports opt-in adaptive coding
+  effort escalation (auto_escalate_coding_effort, off by default).
 author: "BAKI-inkling2"
 tags:
   - inkling2
@@ -70,3 +71,11 @@ config_schema:
     type: int
     default: 26
     description: Second (urgent) step threshold if still no file-editing tool has run (<= 0 disables urgent escalation).
+  auto_escalate_coding_effort:
+    type: bool
+    default: false
+    description: "Opt-in adaptive coding effort escalation: elevate minimal/low -> high (with high_tool_budget_tokens + temp=0.6 guard) once a single coding turn exceeds auto_escalate_after_step tool steps (default: false)."
+  auto_escalate_after_step:
+    type: int
+    default: 20
+    description: "Completed tool-call step threshold within a single coding turn at which opt-in auto_escalate_coding_effort elevates minimal/low -> high."

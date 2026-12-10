@@ -1,17 +1,21 @@
-"""BAKI Inkling 2 Mini automatic reasoning-budget, sampling, and coding-step guardrail plugin.
+"""BAKI Inkling 2 Mini automatic reasoning-budget, sampling, and coding-step guardrail plugin (v0.4.0).
 
-Empirical basis (BAKI V12–V15 evals, 2026-12-06..09):
+Empirical basis (BAKI V12–V16 evals, 2026-12-06..10):
 - Single-pass native llama.cpp `reasoning_budget_tokens` + `temp=0.6` lifted
   IFEval `high` from 74.86% -> 91.87% strict (0 empty replies) and GPQA-Diamond
   `high` from 39.90% -> 73.23% (0% truncation) while strictly beating two-pass
   0.9 -> 0.6 sampling in accuracy, DSpark acceptance, and GPU energy.
 - Greedy decoding (`temp=0.0`) at `high` effort triggers constraint-checking
   repetition loops; `temp=0.6, top_p=0.95` eliminates them.
-- Track 1 & Track 2 (`SWE-bench Verified`, n=50 paired on BAKI): prefix-cache-safe
+- Track 1–3 (`SWE-bench Verified`, n=50 paired on BAKI): prefix-cache-safe
   step-budget visibility (`[Step k/40 | remaining: R]`) + two-stage unedited nudging
   (nudge@16, urgent@26) lifted single-pass `minimal 0.1` resolution from 30.0% (15/50)
   -> 56.0% (28/50, Track 1 S1) -> 62.0% (31/50, Track 2 S1-v2, +32 pp, p=0.000145,
-  empty_patch 25 -> 2) and two-tier S1-v2+S4 to 72.0% (36/50) at 52.36 kJ/solve.
+  empty_patch 25 -> 2) and two-tier escalation to 72%–80%+.
+- v0.4.0 adds shell/terminal file-edit detection (avoiding false unedited nudges
+  when edits occur via `sed -i`, `python -c`, `git apply`, `patch`, `tee`, or
+  non-`/tmp/` redirections while preserving 100% KV prefix invariance) and opt-in
+  adaptive coding effort escalation (`auto_escalate_coding_effort: false` default).
 
 Hooks into Hermes' official `llm_request` middleware chain without modifying
 Hermes core or immutable runtime binaries.
@@ -19,6 +23,7 @@ Hermes core or immutable runtime binaries.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -105,6 +110,141 @@ _INSPECT_VERBS = frozenset({"read", "view", "search", "find", "list", "open", "g
 _INSPECT_NOUNS = frozenset({"file", "files", "code", "dir", "directory", "repo", "symbol", "symbols"})
 
 _TOKEN_SPLIT_RE = re.compile(r"[^a-z0-9]+")
+
+# Shell / terminal in-place file-edit detection patterns (v0.4.0)
+_SHELL_SED_INPLACE_RE = re.compile(r"(?:^|[;&|(\s])sed\s+(?:[^\n;&|]*\s)?(?:-[a-zA-Z]*i|--in-place)\b")
+_SHELL_PERL_INPLACE_RE = re.compile(r"(?:^|[;&|(\s])perl\s+(?:[^\n;&|]*\s)?-[a-zA-Z]*i")
+_SHELL_GIT_APPLY_RE = re.compile(r"(?:^|[;&|(\s])git\s+apply\b")
+_SHELL_GIT_APPLY_DRY_RE = re.compile(r"--(?:check|stat|numstat|summary)\b")
+_SHELL_PATCH_RE = re.compile(r"(?:^|[;&|(\s])patch\s+(?:[^\n;&|]*\s)?-p\d*")
+_SHELL_PATCH_DRY_RE = re.compile(r"--dry-run\b")
+_SHELL_TEE_RE = re.compile(r"(?:^|[;&|(\s])tee\s+(?:-[a-zA-Z]+\s+)*([^\s;&|<>]+)")
+_SHELL_PY_WRITE_RE = re.compile(
+    r"(?:open\s*\([^)]*,\s*(?:mode\s*=\s*)?['\"][waxr+]*[wa+][waxr+b]*['\"]|\.write_text\s*\(|\.write_bytes\s*\()"
+)
+_SHELL_PY_OPEN_PATH_RE = re.compile(
+    r"(?:open|Path)\s*\(\s*[rRbBuUfF]*['\"]([^'\"]+)['\"]"
+)
+# Match shell output redirection (`>` or `>>`) while ignoring fd redirects (`2>&1`, `>&2`, `1>&2`)
+_SHELL_REDIRECT_RE = re.compile(r"(?:^|[^0-9>&])>>?\s*['\"]?([^\s;&|<>'\"`]+)")
+
+
+def _is_scratch_or_null_path(path: str) -> bool:
+    p = (path or "").strip().strip("'\"")
+    if not p:
+        return True
+    if p.startswith("/dev/"):
+        return True
+    if p.startswith("/tmp/") or p == "/tmp" or p.startswith("$TMPDIR/") or p.startswith("${TMPDIR}"):
+        return True
+    if p.startswith("&"):  # fd target like >&1 / >&2
+        return True
+    return False
+
+
+def _extract_shell_command_text(arguments: Any) -> str:
+    if isinstance(arguments, dict):
+        for k in ("command", "cmd", "script", "code"):
+            v = arguments.get(k)
+            if isinstance(v, str) and v.strip():
+                return v
+        return ""
+    if isinstance(arguments, str):
+        raw = arguments.strip()
+        if not raw:
+            return ""
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            return ""
+        if isinstance(parsed, dict):
+            for k in ("command", "cmd", "script", "code"):
+                v = parsed.get(k)
+                if isinstance(v, str) and v.strip():
+                    return v
+    return ""
+
+
+def _is_shell_file_edit_command(cmd: str) -> bool:
+    """Return True when a shell/terminal command performs a clear in-place file edit outside `/tmp/`."""
+    if not cmd or not isinstance(cmd, str):
+        return False
+
+    # 1. `sed -i` / `perl -pi` (check if strictly targeting /tmp/ only)
+    if _SHELL_SED_INPLACE_RE.search(cmd) or _SHELL_PERL_INPLACE_RE.search(cmd):
+        # Extract last path-like token if simple single-command targeting /tmp/
+        non_tmp_paths = [
+            tok for tok in re.findall(r"(?:^|\s)([./a-zA-Z0-9_~-]+\.[a-zA-Z0-9_]+)", cmd)
+            if not _is_scratch_or_null_path(tok)
+        ]
+        # If there are path-like tokens and ALL of them are /tmp/ scratch files, ignore
+        all_paths = re.findall(r"(?:^|\s)((?:/tmp/|\$TMPDIR/)[^\s'\";&|]+)", cmd)
+        if all_paths and not non_tmp_paths:
+            return False
+        return True
+
+    # 2. `git apply` (unless --check / --stat)
+    if _SHELL_GIT_APPLY_RE.search(cmd) and not _SHELL_GIT_APPLY_DRY_RE.search(cmd):
+        return True
+
+    # 3. `patch -p...` (unless --dry-run)
+    if _SHELL_PATCH_RE.search(cmd) and not _SHELL_PATCH_DRY_RE.search(cmd):
+        return True
+
+    # 4. `tee <target>` outside /tmp/ and /dev/
+    for m in _SHELL_TEE_RE.finditer(cmd):
+        if not _is_scratch_or_null_path(m.group(1)):
+            return True
+
+    # 5. Python inline file writes (`open(..., 'w')`, `Path(...).write_text(...)`) outside /tmp/
+    if _SHELL_PY_WRITE_RE.search(cmd):
+        paths = _SHELL_PY_OPEN_PATH_RE.findall(cmd)
+        if not paths:
+            # Dynamic variable path (e.g., `open(path, 'w')`) in a repo edit snippet
+            return True
+        if any(not _is_scratch_or_null_path(p) for p in paths):
+            return True
+
+    # 6. Shell redirection `>` / `>>` to a non-/tmp/, non-/dev/ file
+    # Strip quoted strings inside python -c / grep args so comparison `>` inside quotes isn't misread
+    stripped = re.sub(r"'[^']*'", "''", cmd)
+    stripped = re.sub(r'"[^"]*"', '""', stripped)
+    for m in _SHELL_REDIRECT_RE.finditer(stripped):
+        target = m.group(1)
+        if not _is_scratch_or_null_path(target):
+            return True
+
+    return False
+
+
+def _tool_call_edits_file(tc: Any) -> bool:
+    if not isinstance(tc, dict):
+        return False
+    fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+    fn_name = str(fn.get("name") or "")
+    if _is_edit_tool_name(fn_name):
+        return True
+    if _is_shell_tool_name(fn_name):
+        cmd = _extract_shell_command_text(fn.get("arguments"))
+        if _is_shell_file_edit_command(cmd):
+            return True
+    return False
+
+
+def _count_current_turn_tool_steps(messages: Any) -> int:
+    """Count completed assistant tool-call steps since the latest user message."""
+    if not isinstance(messages, list) or not messages:
+        return 0
+    step_idx = 0
+    for m in messages:
+        if not isinstance(m, dict):
+            continue
+        role = m.get("role")
+        if role == "user":
+            step_idx = 0
+        elif role == "assistant" and m.get("tool_calls"):
+            step_idx += 1
+    return step_idx
 
 
 def _tool_tokens(name: str) -> set[str]:
@@ -290,6 +430,8 @@ def _read_settings(ctx: Any) -> dict[str, Any]:
         "coding_step_budget": int(ctx.get_config("coding_step_budget", 40)),
         "coding_step_nudge_after": int(ctx.get_config("coding_step_nudge_after", 16)),
         "coding_step_urgent_after": int(ctx.get_config("coding_step_urgent_after", 26)),
+        "auto_escalate_coding_effort": bool(ctx.get_config("auto_escalate_coding_effort", False)),
+        "auto_escalate_after_step": int(ctx.get_config("auto_escalate_after_step", 20)),
     }
 
 
@@ -336,8 +478,7 @@ def _apply_coding_step_nudge(
         if role == "assistant" and m.get("tool_calls"):
             step_idx += 1
             for tc in m.get("tool_calls") or []:
-                fn_name = str(((tc or {}).get("function") or {}).get("name") or "")
-                if _is_edit_tool_name(fn_name):
+                if _tool_call_edits_file(tc):
                     has_edited = True
             # Scan contiguous tool responses belonging to this assistant step
             j = i + 1
@@ -410,9 +551,36 @@ def apply_inkling_budget_policy(
     changed = False
     reasons: list[str] = []
 
-    # 1. Determine effort-tier thinking budget unless caller already set an explicit budget
+    # 1. Determine coding session status & optional opt-in adaptive effort escalation (v0.4.0)
     tools = updated.get("tools")
     has_tools = bool(tools)
+    nudge_mode = _resolve_coding_nudge_mode(settings)
+    should_nudge = (
+        (nudge_mode == "on" and has_tools)
+        or (nudge_mode == "auto" and _has_coding_tools(tools))
+    )
+
+    if (
+        bool(settings.get("auto_escalate_coding_effort", False))
+        and should_nudge
+        and effort in LOW_EFFORTS
+    ):
+        esc_after = max(1, int(settings.get("auto_escalate_after_step", 20)))
+        cur_steps = _count_current_turn_tool_steps(updated.get("messages"))
+        if cur_steps >= esc_after:
+            prev_effort = effort
+            effort = "high"
+            updated["reasoning_effort"] = "high"
+            extra["reasoning_effort"] = "high"
+            reasoning_obj = extra.get("reasoning")
+            if isinstance(reasoning_obj, dict):
+                updated_reasoning = dict(reasoning_obj)
+                updated_reasoning["effort"] = "high"
+                extra["reasoning"] = updated_reasoning
+            changed = True
+            reasons.append(f"auto_escalate={prev_effort}->high@step{cur_steps}")
+
+    # 2. Determine effort-tier thinking budget unless caller already set an explicit budget
     if not _has_explicit_budget(updated):
         if effort in HIGH_EFFORTS:
             budget = (
@@ -437,7 +605,7 @@ def apply_inkling_budget_policy(
         raw_b = updated.get("reasoning_budget_tokens", extra.get("reasoning_budget_tokens"))
         budget = int(raw_b) if isinstance(raw_b, int) else -1
 
-    # 2. Lift greedy temperature=0 to 0.6/0.95 on medium/high+ effort to prevent thought loops
+    # 3. Lift greedy temperature=0 to 0.6/0.95 on medium/high+ effort to prevent thought loops
     if settings.get("guard_greedy_temperature", True) and (effort in MEDIUM_EFFORTS or effort in HIGH_EFFORTS):
         temp = updated.get("temperature")
         if temp is not None and float(temp) == 0.0:
@@ -447,7 +615,7 @@ def apply_inkling_budget_policy(
             changed = True
             reasons.append("temp=0->0.6")
 
-    # 3. Guarantee max_tokens headroom above reasoning_budget_tokens so answer phase never clips
+    # 4. Guarantee max_tokens headroom above reasoning_budget_tokens so answer phase never clips
     reserve = max(256, int(settings.get("answer_reserve_tokens", 1536)))
     if budget > 0:
         min_total = budget + reserve
@@ -459,12 +627,7 @@ def apply_inkling_budget_policy(
                 reasons.append(f"{tok_key}={cur_max}->{min_total}")
                 break
 
-    # 4. Prefix-cache-safe coding step-budget footer & two-stage edit nudge (v0.3.0 auto/on/off)
-    nudge_mode = _resolve_coding_nudge_mode(settings)
-    should_nudge = (
-        (nudge_mode == "on" and has_tools)
-        or (nudge_mode == "auto" and _has_coding_tools(tools))
-    )
+    # 5. Prefix-cache-safe coding step-budget footer & two-stage edit nudge (v0.3.0/v0.4.0 auto/on/off)
     if should_nudge:
         nudge_res = _apply_coding_step_nudge(
             updated.get("messages"),

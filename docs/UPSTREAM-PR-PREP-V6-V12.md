@@ -141,6 +141,11 @@ Four PRs are **immediately standalone on `origin/master`** (`PR-1`, `PR-2`, `PR-
 - **Summary:** Adds a 2-stage multi-block `argmax_f32` (`blocks_per_row = min(64, ceil(ne00/4096))`, `BLOCK_SIZE=256` -> `stage2<64>`) with exact lowest-column tie-breaking when `ne00 >= 16384 && nrows <= 16`, parallelizing single/few-row large-vocab argmax across up to 64 CUs instead of 1 CU.
 - **Verification:** **`0 B` spill** (`8–10` VGPRs, `16–64 B` LDS) on `gfx1201`; `test-backend-ops -b ROCm0 -o ARGMAX` **`7/7` PASS**; cuts live DSpark vocab-200K `argmax` **`> 5×`** (`0.150 ms -> < 0.030 ms`).
 
+#### PR-14 (`16a-1+16b-2` — V16 Promoted): DSpark Greedy Fast Path (Prune Anchor Row `lm_head`, Bypass Unused `draw()` & `n_blocks=1` Copies, Greedy Backend Sampler)
+- **Commit (on `v16-opt`):** `c8a71e247` (`v16_release/patches/0001-dspark-greedy-fast-path.patch`) | **Files (2, `+83 / -33`):** `common/speculative.cpp`, `src/models/dspark.cpp`
+- **Summary:** When DSpark runs in default greedy mode (`!params.probabilistic`, `!sample_from_anchor && !has_conf && n_blocks == 1`), prunes unused anchor row `0` before `lm_head`, bypasses the unused probabilistic `draw()` subgraph (`-4× top_k(64)`, `-4× argsort`, `-16× get_rows`, `-16× concat_cont`, `-4× pad_f32`), elides redundant `ggml_cont` copies on already-contiguous `n_blocks == 1` views, attaches `llama_sampler_init_greedy()` to backend sampling, and reads `llama_get_sampled_token_ith()` directly (avoiding `set_logits()` GPU->CPU logit copy). Probabilistic drafting (`n_outputs == n_tokens`) remains 100% unchanged.
+- **Verification:** `test-chat` `100%` PASS; `0.00000000` KLD & `4/4` bit-exact `diverse_fixed_decode` SHAs; cuts live DSpark dispatches **`-47.6%`** (`328 -> 172`), `top_k` `18 -> 0`, `copyBuffer` `48 -> 14`, live DSpark draft wall **`-26.4%`** (`3.666 -> 2.698 ms` in `rocprofv3`; **`-20.7%`** `3.185 -> 2.527 ms/draft` across `1,120` matched ABBA calls), lifting end-to-end `diverse_fixed_decode` **`+4.78%`** (`84.60 -> 88.64 tok/s`).
+
 ---
 
 ## 4. Hygiene & Sign-Off Checklist Before Pushing Upstream
@@ -148,6 +153,6 @@ Four PRs are **immediately standalone on `origin/master`** (`PR-1`, `PR-2`, `PR-
 - [x] Rebased cleanly on `ggml-org/llama.cpp` `origin/master` (`ebbaef190`) in isolated staging clone (`neon-bonsai-lab:~/workspace/upstream-pr-staging/llama.cpp`).
 - [x] Zero `BAKI` / `LLAMA_BAKI` / temporary debug env vars in any PR branch (only optional `GGML_CUDA_INKLING2_FUSE_DISABLE` debug toggle in PR-5b/PR-6 — can be stripped in 1 minute if reviewers prefer).
 - [x] All HIP / RDNA 4 / WMMA paths guarded under `#if defined(GGML_USE_HIP)`, `#if defined(AMD_WMMA_AVAILABLE)`, and/or `GGML_CUDA_CC_IS_RDNA4(cc)`.
-- [x] `0 B` register spill verified via `llvm-readelf --notes` (`gfx1201`) on all new/modified kernels across all PRs (`PR-1..PR-13`).
-- [x] `100%` `test-backend-ops` (`27,484/27,484` on `PR-1..PR-6`, plus full re-verification on `PR-7..PR-13`) & `test-chat` PASS + canonical `llama-bench` and live `rocprofv3` before/after measured on BAKI RX 9070.
+- [x] `0 B` register spill verified via `llvm-readelf --notes` (`gfx1201`) on all new/modified kernels across all PRs (`PR-1..PR-14`).
+- [x] `100%` `test-backend-ops` (`27,484/27,484` on `PR-1..PR-6`, plus full re-verification on `PR-7..PR-14`) & `test-chat` PASS + canonical `llama-bench` and live `rocprofv3` before/after measured on BAKI RX 9070.
 - [ ] **Awaiting explicit user sign-off** before pushing branches to a GitHub fork or opening public PRs against `ggml-org/llama.cpp`.
