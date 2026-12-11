@@ -1,0 +1,302 @@
+From f82bdeff4c6be1cc96bd11c209ddc26711818cf5 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Thu, 10 Dec 2026 17:48:27 -0500
+Subject: [PATCH 2/4] cuda: fuse l2_clip_f32<K=16> into mul_mat_k16_f32 (0B
+ spill, bit-exact, -48 dispatches)
+
+---
+ ggml/src/ggml-cuda/fusion.cu    |  46 ++++++++
+ ggml/src/ggml-cuda/inkling2.cu  | 195 ++++++++++++++++++++++++++++++++
+ ggml/src/ggml-cuda/inkling2.cuh |   5 +
+ 3 files changed, 246 insertions(+)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 6c7a106e9..ec012ec08 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -1383,6 +1383,8 @@ static bool ggml_cuda_can_bcast_to(const ggml_tensor * src, const ggml_tensor *
+ }
+ 
+ // [MUL by a per-column weight] -> L2_NORM -> SCALE [-> MUL by a per-channel/sample factor]
++static bool ggml_cuda_pad_k16_lookup(const ggml_tensor * mm, const ggml_tensor *& a_unpadded, int64_t & m_padded);
++
+ static int ggml_cuda_try_fuse_l2_clip(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
+     const ggml_tensor * node  = cgraph->nodes[i];
+     const bool          has_w = node->op == GGML_OP_MUL;
+@@ -1510,6 +1512,37 @@ static int ggml_cuda_try_fuse_l2_clip(ggml_backend_cuda_context * cuda_ctx, ggml
+             }
+         }
+ 
++        // Phase 18a-3: Fuse l2_clip(K=16) -> mul_mat_k16_f32 (eliminates Rcur global write/read + 48 dispatches)
++        static const bool l2_k16_disabled = []() {
++            const char * e = getenv("GGML_CUDA_L2_CLIP_K16_DISABLE");
++            return e != nullptr && e[0] != 0 && atoi(e) != 0;
++        }();
++        if (!l2_k16_disabled && x->ne[0] == 16 && x->ne[3] == 1 && ggml_is_contiguous(x) &&
++            ggml_cuda_info().devices[cuda_ctx->device].warp_size == 32 &&
++            i + n < cgraph->n_nodes &&
++            (dst->flags & GGML_TENSOR_FLAG_OUTPUT) == 0 &&
++            ggml_node_get_use_count(cgraph, i + n - 1) == 1) {
++            ggml_tensor * mm = cgraph->nodes[i + n];
++            if (mm->op == GGML_OP_MUL_MAT && mm->src[1] == dst) {
++                const int cc = ggml_cuda_info().devices[cuda_ctx->device].cc;
++                const ggml_tensor * a_unpadded = nullptr;
++                int64_t m_padded = 0;
++                ggml_cuda_pad_k16_lookup(mm, a_unpadded, m_padded);
++                if (a_unpadded == nullptr && ggml_cuda_should_use_mul_mat_k16_f32(mm->src[0], dst, mm, cc)) {
++                    a_unpadded = mm->src[0];
++                    m_padded   = a_unpadded->ne[1];
++                }
++                if (a_unpadded != nullptr &&
++                    !ggml_cuda_tensors_overlap(a_unpadded, mm) &&
++                    !ggml_cuda_tensors_overlap(x, mm) &&
++                    (!w || !ggml_cuda_tensors_overlap(w, mm)) &&
++                    (!f || !ggml_cuda_tensors_overlap(f, mm))) {
++                    ggml_cuda_op_mul_mat_k16_l2_clip_f32(*cuda_ctx, a_unpadded, m_padded, x, w, l2, sc, f, mm);
++                    return n;
++                }
++            }
++        }
++
+         ggml_cuda_op_l2_clip(*cuda_ctx, x, w, l2, sc, f, dst);
+         return n - 1;
+     }
+@@ -1845,6 +1878,19 @@ void ggml_cuda_pad_k16_prepare(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph
+     g_pad_k16.active = !g_pad_k16.elided_pad.empty();
+ }
+ 
++static bool ggml_cuda_pad_k16_lookup(const ggml_tensor * mm, const ggml_tensor *& a_unpadded, int64_t & m_padded) {
++    if (!g_pad_k16.active || mm == nullptr) {
++        return false;
++    }
++    auto it = g_pad_k16.fused_mm.find(mm);
++    if (it == g_pad_k16.fused_mm.end()) {
++        return false;
++    }
++    a_unpadded = it->second.first;
++    m_padded   = it->second.second;
++    return true;
++}
++
+ bool ggml_cuda_pad_k16_handle(ggml_backend_cuda_context * cuda_ctx, ggml_tensor * node) {
+     if (!g_pad_k16.active || node == nullptr) {
+         return false;
+diff --git a/ggml/src/ggml-cuda/inkling2.cu b/ggml/src/ggml-cuda/inkling2.cu
+index 51d9c2bbb..c2d003677 100644
+--- a/ggml/src/ggml-cuda/inkling2.cu
++++ b/ggml/src/ggml-cuda/inkling2.cu
+@@ -1869,3 +1869,198 @@ void ggml_cuda_op_mul_mat_k16_f32_padded(ggml_backend_cuda_context & ctx, const
+ void ggml_cuda_op_mul_mat_k16_f32(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
+     ggml_cuda_op_mul_mat_k16_f32_padded(ctx, src0, src1, dst, src0->ne[1]);
+ }
++
++// Phase 18a-3: Fused l2_clip_f32<K=16> + mul_mat_k16_f32 (bit-exact with norm.cu l2_clip_f32<32> + mul_mat_k16_f32).
++// Each half-warp (16 lanes) loads and L2-clips one 16-element row of x directly into sB[j][0..3].
++template <int BN, bool has_w, bool has_f>
++static __global__ __launch_bounds__(128, 4) void mul_mat_k16_l2_clip_f32(
++        const float4 * __restrict__ A,
++        const float  * __restrict__ x,
++        const float  * __restrict__ w,
++        const float  * __restrict__ f,
++        float        * __restrict__ C,
++        const int64_t M,
++        const int64_t M_src,
++        const int64_t N,
++        const int     nrows,
++        const int64_t ws1,
++        const int64_t ws2,
++        const int64_t fs2,
++        const float   eps,
++        const float   scale,
++        const float   bias) {
++    ggml_cuda_pdl_lc();
++    constexpr int BM = 128;
++    const int tid = threadIdx.x;
++    const int64_t m  = (int64_t) blockIdx.x * BM + tid;
++    const int64_t n0 = (int64_t) blockIdx.y * BN;
++
++    __shared__ float4 sB[BN][4];
++
++    ggml_cuda_pdl_sync();
++
++    const int col = tid & 15;
++    const int hw  = tid >> 4; // 0..7 (8 half-warps per 128-thread block)
++    const float eps2 = eps * eps;
++
++    constexpr int n_iters = BN / 8;
++#pragma unroll
++    for (int g = 0; g < n_iters; ++g) {
++        const int j = g * 8 + hw;
++        const int64_t n = n0 + j;
++        float out_val = 0.0f;
++        if (n < N) {
++            const int n32     = (int) n;
++            const int channel = n32 / nrows;
++            const int row     = n32 - channel * nrows;
++            const float * xc  = x + (int64_t) n32 * 16;
++            const float xi    = has_w ? __fmul_rn(xc[col], w[(int64_t) channel * ws2 + (int64_t) row * ws1 + col]) : xc[col];
++            float xi2 = __fmul_rn(xi, xi);
++#if defined(GGML_USE_HIP)
++            asm volatile("" : "+v"(xi2));
++#endif
++            const float tmp   = warp_reduce_sum<16>(xi2);
++            const float l2    = rsqrtf(fmaxf(tmp, eps2));
++            const float yi    = __fadd_rn(__fmul_rn(scale, __fmul_rn(l2, xi)), bias);
++            out_val = has_f ? __fmul_rn(yi, f[(int64_t) channel * fs2]) : yi;
++        }
++        ((float *) sB[j])[col] = out_val;
++    }
++
++    // Load this thread's row of A (16 floats = 4 float4) into registers
++    float4 a0 = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
++    float4 a1 = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
++    float4 a2 = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
++    float4 a3 = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
++    if (m < M_src) {
++        const float4 * a_row = A + m * 4;
++        a0 = a_row[0];
++        a1 = a_row[1];
++        a2 = a_row[2];
++        a3 = a_row[3];
++    }
++
++    __syncthreads();
++
++    if (m >= M) {
++        return;
++    }
++
++    float * c_ptr = C + n0 * M + m;
++
++    if (n0 + BN <= N) {
++#pragma unroll
++        for (int j = 0; j < BN; j += 2) {
++            const float4 b0 = sB[j][0],     d0 = sB[j + 1][0];
++            float acc0 = a0.x * b0.x;       float acc1 = a0.x * d0.x;
++            acc0 = fmaf(a0.y, b0.y, acc0);  acc1 = fmaf(a0.y, d0.y, acc1);
++            acc0 = fmaf(a0.z, b0.z, acc0);  acc1 = fmaf(a0.z, d0.z, acc1);
++            acc0 = fmaf(a0.w, b0.w, acc0);  acc1 = fmaf(a0.w, d0.w, acc1);
++
++            const float4 b1 = sB[j][1],     d1 = sB[j + 1][1];
++            acc0 = fmaf(a1.x, b1.x, acc0);  acc1 = fmaf(a1.x, d1.x, acc1);
++            acc0 = fmaf(a1.y, b1.y, acc0);  acc1 = fmaf(a1.y, d1.y, acc1);
++            acc0 = fmaf(a1.z, b1.z, acc0);  acc1 = fmaf(a1.z, d1.z, acc1);
++            acc0 = fmaf(a1.w, b1.w, acc0);  acc1 = fmaf(a1.w, d1.w, acc1);
++
++            const float4 b2 = sB[j][2],     d2 = sB[j + 1][2];
++            acc0 = fmaf(a2.x, b2.x, acc0);  acc1 = fmaf(a2.x, d2.x, acc1);
++            acc0 = fmaf(a2.y, b2.y, acc0);  acc1 = fmaf(a2.y, d2.y, acc1);
++            acc0 = fmaf(a2.z, b2.z, acc0);  acc1 = fmaf(a2.z, d2.z, acc1);
++            acc0 = fmaf(a2.w, b2.w, acc0);  acc1 = fmaf(a2.w, d2.w, acc1);
++
++            const float4 b3 = sB[j][3],     d3 = sB[j + 1][3];
++            acc0 = fmaf(a3.x, b3.x, acc0);  acc1 = fmaf(a3.x, d3.x, acc1);
++            acc0 = fmaf(a3.y, b3.y, acc0);  acc1 = fmaf(a3.y, d3.y, acc1);
++            acc0 = fmaf(a3.z, b3.z, acc0);  acc1 = fmaf(a3.z, d3.z, acc1);
++            acc0 = fmaf(a3.w, b3.w, acc0);  acc1 = fmaf(a3.w, d3.w, acc1);
++
++            c_ptr[(int64_t) j * M]       = acc0;
++            c_ptr[(int64_t) (j + 1) * M] = acc1;
++        }
++    } else {
++        const int rem = (int) (N - n0);
++        for (int j = 0; j < rem; ++j) {
++            const float4 b0 = sB[j][0];
++            float acc = a0.x * b0.x;
++            acc = fmaf(a0.y, b0.y, acc);
++            acc = fmaf(a0.z, b0.z, acc);
++            acc = fmaf(a0.w, b0.w, acc);
++
++            const float4 b1 = sB[j][1];
++            acc = fmaf(a1.x, b1.x, acc);
++            acc = fmaf(a1.y, b1.y, acc);
++            acc = fmaf(a1.z, b1.z, acc);
++            acc = fmaf(a1.w, b1.w, acc);
++
++            const float4 b2 = sB[j][2];
++            acc = fmaf(a2.x, b2.x, acc);
++            acc = fmaf(a2.y, b2.y, acc);
++            acc = fmaf(a2.z, b2.z, acc);
++            acc = fmaf(a2.w, b2.w, acc);
++
++            const float4 b3 = sB[j][3];
++            acc = fmaf(a3.x, b3.x, acc);
++            acc = fmaf(a3.y, b3.y, acc);
++            acc = fmaf(a3.z, b3.z, acc);
++            acc = fmaf(a3.w, b3.w, acc);
++
++            c_ptr[(int64_t) j * M] = acc;
++        }
++    }
++}
++
++void ggml_cuda_op_mul_mat_k16_l2_clip_f32(
++        ggml_backend_cuda_context & ctx,
++        const ggml_tensor * src0_unpadded, int64_t M_padded,
++        const ggml_tensor * x, const ggml_tensor * w, const ggml_tensor * l2_norm,
++        const ggml_tensor * scale, const ggml_tensor * f, ggml_tensor * dst) {
++    const int64_t M     = M_padded;
++    const int64_t M_src = src0_unpadded->ne[1];
++    const int64_t N     = x->ne[1] * x->ne[2] * x->ne[3];
++    const int     nrows = (int) x->ne[1];
++
++    auto bcast_stride = [](const ggml_tensor * t, int dim) -> int64_t {
++        return t->ne[dim] == 1 ? 0 : (int64_t) (t->nb[dim] / sizeof(float));
++    };
++    const int64_t ws1 = w ? bcast_stride(w, 1) : 0;
++    const int64_t ws2 = w ? bcast_stride(w, 2) : 0;
++    const int64_t fs2 = f ? bcast_stride(f, 2) : 0;
++
++    const float eps = ggml_get_op_params_f32(l2_norm, 0);
++    const float s   = ggml_get_op_params_f32(scale, 0);
++    const float b   = ggml_get_op_params_f32(scale, 1);
++
++    constexpr int BM = 128;
++    const unsigned int gx = (unsigned int) ((M + BM - 1) / BM);
++
++    auto dispatch = [&](auto bn_tag) {
++        constexpr int BN = decltype(bn_tag)::value;
++        const dim3 grid(gx, (unsigned int) ((N + BN - 1) / BN), 1);
++        const ggml_cuda_kernel_launch_params params(grid, dim3(BM, 1, 1), 0, ctx.stream());
++        const float4 * A_d = (const float4 *) src0_unpadded->data;
++        const float  * x_d = (const float *) x->data;
++        const float  * w_d = w ? (const float *) w->data : nullptr;
++        const float  * f_d = f ? (const float *) f->data : nullptr;
++        float        * C_d = (float *) dst->data;
++        if (w && f) {
++            ggml_cuda_kernel_launch(mul_mat_k16_l2_clip_f32<BN, true, true>, params,
++                A_d, x_d, w_d, f_d, C_d, M, M_src, N, nrows, ws1, ws2, fs2, eps, s, b);
++        } else if (w) {
++            ggml_cuda_kernel_launch(mul_mat_k16_l2_clip_f32<BN, true, false>, params,
++                A_d, x_d, w_d, f_d, C_d, M, M_src, N, nrows, ws1, ws2, fs2, eps, s, b);
++        } else if (f) {
++            ggml_cuda_kernel_launch(mul_mat_k16_l2_clip_f32<BN, false, true>, params,
++                A_d, x_d, w_d, f_d, C_d, M, M_src, N, nrows, ws1, ws2, fs2, eps, s, b);
++        } else {
++            ggml_cuda_kernel_launch(mul_mat_k16_l2_clip_f32<BN, false, false>, params,
++                A_d, x_d, w_d, f_d, C_d, M, M_src, N, nrows, ws1, ws2, fs2, eps, s, b);
++        }
++    };
++
++    if (N >= 256) {
++        dispatch(std::integral_constant<int, 32>{});
++    } else {
++        dispatch(std::integral_constant<int, 8>{});
++    }
++}
+diff --git a/ggml/src/ggml-cuda/inkling2.cuh b/ggml/src/ggml-cuda/inkling2.cuh
+index 55c1a7f55..2ee892b10 100644
+--- a/ggml/src/ggml-cuda/inkling2.cuh
++++ b/ggml/src/ggml-cuda/inkling2.cuh
+@@ -78,3 +78,8 @@ void ggml_cuda_op_loop_ctrl_gain(ggml_backend_cuda_context & ctx,
+ bool ggml_cuda_should_use_mul_mat_k16_f32(const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * dst, int cc);
+ void ggml_cuda_op_mul_mat_k16_f32(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst);
+ void ggml_cuda_op_mul_mat_k16_f32_padded(ggml_backend_cuda_context & ctx, const ggml_tensor * src0_unpadded, const ggml_tensor * src1, ggml_tensor * dst, int64_t M_padded);
++void ggml_cuda_op_mul_mat_k16_l2_clip_f32(
++        ggml_backend_cuda_context & ctx,
++        const ggml_tensor * src0_unpadded, int64_t M_padded,
++        const ggml_tensor * x, const ggml_tensor * w, const ggml_tensor * l2_norm,
++        const ggml_tensor * scale, const ggml_tensor * f, ggml_tensor * dst);
+-- 
+2.43.0
+

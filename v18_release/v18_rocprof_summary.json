@@ -1,0 +1,1827 @@
+{
+  "hardware": "AMD Radeon RX 9070 (gfx1201, RDNA 4, 56 CUs, 16304 MiB VRAM)",
+  "rocm": "TheRock 10.3.0a20261126",
+  "v17_commit": "e6716363ae8c12edce051f418d5fae57d2353054",
+  "v18_commit": "a92aedbf5fba5277a9a6131d750c92812eef5142",
+  "v17_live_dspark_d8k_D4_M5_baseline": {
+    "target_verify": {
+      "passes_seen": 18,
+      "dispatches": 1745,
+      "dispatches_mean": 1745.0,
+      "max_scratch_bytes": 0,
+      "gpu_ms": 19.218,
+      "wall_ms": 25.583,
+      "host_gap_ms": 6.375,
+      "gpu_util_pct": 75.1,
+      "inter_dispatch_gap_us_p50": 3.44,
+      "top_kernels": [
+        {
+          "name": "void mul_mat_vec_q_moe<(ggml_type)20, 8, false>(void const*, void const*, int const*, ggml_cuda_mm_fusion_args_device, f",
+          "calls": 45,
+          "ms": 2.962
+        },
+        {
+          "name": "void mul_mat_q_few_wmma<(ggml_type)14, true, false>(char const*, HIP_vector_type<int, 4u> const*, float*, int, int, int,",
+          "calls": 119,
+          "ms": 1.775
+        },
+        {
+          "name": "void mul_mat_q_few_wmma<(ggml_type)18, true, true>(char const*, HIP_vector_type<int, 4u> const*, float*, int, int, int, ",
+          "calls": 14,
+          "ms": 1.588
+        },
+        {
+          "name": "void flash_attn_ext_f16<128, 128, 5, 3, false, false, false, (ggml_type)8, (ggml_type)2, true>(HIP_vector_type<float, 2u",
+          "calls": 48,
+          "ms": 1.317
+        },
+        {
+          "name": "void mul_mat_q_few_wmma<(ggml_type)13, true, false>(char const*, HIP_vector_type<int, 4u> const*, float*, int, int, int,",
+          "calls": 45,
+          "ms": 1.262
+        },
+        {
+          "name": "void mul_mat_q_few_wmma<(ggml_type)21, true, true>(char const*, HIP_vector_type<int, 4u> const*, float*, int, int, int, ",
+          "calls": 10,
+          "ms": 1.204
+        },
+        {
+          "name": "void mul_mat_q_few_wmma<(ggml_type)22, true, true>(char const*, HIP_vector_type<int, 4u> const*, float*, int, int, int, ",
+          "calls": 7,
+          "ms": 1.017
+        },
+        {
+          "name": "void mul_mat_q_few_wmma<(ggml_type)16, true, true>(char const*, HIP_vector_type<int, 4u> const*, float*, int, int, int, ",
+          "calls": 8,
+          "ms": 0.998
+        },
+        {
+          "name": "void mul_mat_q_few_wmma<(ggml_type)17, true, true>(char const*, HIP_vector_type<int, 4u> const*, float*, int, int, int, ",
+          "calls": 6,
+          "ms": 0.754
+        },
+        {
+          "name": "void depth_mix_f32<192, 4, false>(float const*, float const*, float const*, float*, int, int, int, int, long, long, long",
+          "calls": 87,
+          "ms": 0.48
+        },
+        {
+          "name": "void mul_mat_q_few_wmma<(ggml_type)12, true, false>(char const*, HIP_vector_type<int, 4u> const*, float*, int, int, int,",
+          "calls": 30,
+          "ms": 0.438
+        },
+        {
+          "name": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 5, 0, (mmq_q8_1_ds_layout)0>(float const*, float const*, float const*, float ",
+          "calls": 36,
+          "ms": 0.436
+        },
+        {
+          "name": "void mul_mat_f<__hip_bfloat162, 32, 5, 6>(__hip_bfloat162 const*, float const*, float*, int, int, int, int, int, int, in",
+          "calls": 64,
+          "ms": 0.418
+        },
+        {
+          "name": "void mul_mat_vec_q<(ggml_type)8, 5, false, false, false>(void const*, void const*, int const*, ggml_cuda_mm_fusion_args_",
+          "calls": 35,
+          "ms": 0.314
+        },
+        {
+          "name": "void flash_attn_stream_k_fixup_uniform<128, 5, 3, false>(float*, HIP_vector_type<float, 2u> const*, int, int, int, int, ",
+          "calls": 48,
+          "ms": 0.303
+        },
+        {
+          "name": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 5, -1, (mmq_q8_1_ds_layout)0>(float const*, float const*, float const*, float",
+          "calls": 24,
+          "ms": 0.282
+        },
+        {
+          "name": "void short_conv_f32<false, false, false>(ggml_cuda_short_conv_args)",
+          "calls": 88,
+          "ms": 0.271
+        },
+        {
+          "name": "void mul_mat_vec_q_moe<(ggml_type)19, 4, false>(void const*, void const*, int const*, ggml_cuda_mm_fusion_args_device, f",
+          "calls": 3,
+          "ms": 0.238
+        },
+        {
+          "name": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 5, 2, (mmq_q8_1_ds_layout)0>(float const*, float const*, float const*, float ",
+          "calls": 19,
+          "ms": 0.237
+        },
+        {
+          "name": "void mul_mat_vec_q_moe<(ggml_type)42, 4, false>(void const*, void const*, int const*, ggml_cuda_mm_fusion_args_device, f",
+          "calls": 3,
+          "ms": 0.216
+        },
+        {
+          "name": "void mul_mat_vec_f<float, float, 5, 256, false, false, float>(float const*, float const*, int const*, ggml_cuda_mm_fusio",
+          "calls": 48,
+          "ms": 0.192
+        },
+        {
+          "name": "void topk_moe_cuda<128, true>(float const*, float*, int*, float*, int, int, float, float, topk_moe_config)",
+          "calls": 48,
+          "ms": 0.174
+        },
+        {
+          "name": "void mul_mat_vec_q<(ggml_type)23, 5, false, false, false>(void const*, void const*, int const*, ggml_cuda_mm_fusion_args",
+          "calls": 18,
+          "ms": 0.161
+        },
+        {
+          "name": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 5, 0, (mmq_q8_1_ds_layout)1>(float const*, float const*, float const*, float ",
+          "calls": 13,
+          "ms": 0.159
+        },
+        {
+          "name": "void depth_mix_f32<192, 4, true>(float const*, float const*, float const*, float*, int, int, int, int, long, long, long,",
+          "calls": 32,
+          "ms": 0.147
+        }
+      ],
+      "v17_fusion_audit_kernels": [
+        {
+          "name": "void short_conv_f32<false, false, false>(ggml_cuda_short_conv_args)",
+          "calls": 88,
+          "ms": 0.271
+        },
+        {
+          "name": "void fwht_cuda<64, float>(float const*, float*, long, float)",
+          "calls": 51,
+          "ms": 0.062
+        },
+        {
+          "name": "void flash_attn_stream_k_fixup_uniform<128, 5, 3, false>(float*, HIP_vector_type<float, 2u> const*, int, int, int, int, ",
+          "calls": 48,
+          "ms": 0.303
+        },
+        {
+          "name": "void situ_f32_vec4_q8_1_mmvq<false>(HIP_vector_type<float, 4u> const*, HIP_vector_type<float, 4u> const*, HIP_vector_typ",
+          "calls": 48,
+          "ms": 0.133
+        },
+        {
+          "name": "void short_conv_f32<false, true, false>(ggml_cuda_short_conv_args)",
+          "calls": 40,
+          "ms": 0.124
+        },
+        {
+          "name": "void rms_norm_f32<float, 1024, 1, true, true, false, false, float>(float const*, float*, int, int, int, long, long, long",
+          "calls": 24,
+          "ms": 0.045
+        },
+        {
+          "name": "void rms_norm_mul_q8_1_f32<1024, 0, (mmq_q8_1_ds_layout)0, true>(float const*, float const*, float*, void*, int, int, in",
+          "calls": 16,
+          "ms": 0.028
+        },
+        {
+          "name": "void short_conv_f32<true, false, false>(ggml_cuda_short_conv_args)",
+          "calls": 16,
+          "ms": 0.071
+        },
+        {
+          "name": "void quantize_q8_1<float>(float const*, void*, long, long, long, long, long, unsigned int, HIP_vector_type<unsigned int,",
+          "calls": 15,
+          "ms": 0.022
+        },
+        {
+          "name": "void rms_norm_mul_q8_1_f32<1024, 0, (mmq_q8_1_ds_layout)1, true>(float const*, float const*, float*, void*, int, int, in",
+          "calls": 14,
+          "ms": 0.026
+        },
+        {
+          "name": "void rms_norm_mul_q8_1_f32<1024, 2, (mmq_q8_1_ds_layout)0, true>(float const*, float const*, float*, void*, int, int, in",
+          "calls": 12,
+          "ms": 0.022
+        },
+        {
+          "name": "void rms_norm_f32<float, 1024, 1, true, false, false, false, float>(float const*, float*, int, int, int, long, long, lon",
+          "calls": 11,
+          "ms": 0.017
+        },
+        {
+          "name": "void loop_ctrl_fused_f32<192, 4, 2, 5>(float const*, float const*, float const*, float const*, float const*, float*, flo",
+          "calls": 4,
+          "ms": 0.04
+        },
+        {
+          "name": "void fwht_cuda<128, float>(float const*, float*, long, float)",
+          "calls": 3,
+          "ms": 0.003
+        }
+      ]
+    },
+    "dspark_draft": {
+      "passes_seen": 20,
+      "dispatches": 172,
+      "dispatches_mean": 172.0,
+      "max_scratch_bytes": 0,
+      "gpu_ms": 1.781,
+      "wall_ms": 2.45,
+      "host_gap_ms": 0.67,
+      "gpu_util_pct": 72.7,
+      "inter_dispatch_gap_us_p50": 3.36,
+      "top_kernels": [
+        {
+          "name": "void mul_mat_q_few_wmma<(ggml_type)13, true, false>(char const*, HIP_vector_type<int, 4u> const*, float*, int, int, int,",
+          "calls": 1,
+          "ms": 0.591
+        },
+        {
+          "name": "void mul_mat_vec_q<(ggml_type)8, 5, false, false, false>(void const*, void const*, int const*, ggml_cuda_mm_fusion_args_",
+          "calls": 21,
+          "ms": 0.529
+        },
+        {
+          "name": "void mul_mat_vec_q<(ggml_type)8, 1, true, true, false>(void const*, void const*, int const*, ggml_cuda_mm_fusion_args_de",
+          "calls": 4,
+          "ms": 0.254
+        },
+        {
+          "name": "void flash_attn_ext_f16<128, 128, 5, 3, false, false, false, (ggml_type)8, (ggml_type)2, false>(HIP_vector_type<float, 2",
+          "calls": 3,
+          "ms": 0.071
+        },
+        {
+          "name": "void mul_mat_vec_q<(ggml_type)8, 1, true, false, false>(void const*, void const*, int const*, ggml_cuda_mm_fusion_args_d",
+          "calls": 4,
+          "ms": 0.032
+        },
+        {
+          "name": "void argmax_f32_stage1<256>(float const*, float*, int*, long, int)",
+          "calls": 7,
+          "ms": 0.031
+        },
+        {
+          "name": "__amd_rocclr_copyBuffer",
+          "calls": 14,
+          "ms": 0.029
+        },
+        {
+          "name": "void concat_cont<unsigned int, 1>(unsigned int const*, unsigned int const*, unsigned int*, long, long, long, long, long,",
+          "calls": 4,
+          "ms": 0.026
+        },
+        {
+          "name": "void flash_attn_stream_k_fixup_uniform<128, 5, 3, false>(float*, HIP_vector_type<float, 2u> const*, int, int, int, int, ",
+          "calls": 3,
+          "ms": 0.022
+        },
+        {
+          "name": "void quantize_q8_1<float>(float const*, void*, long, long, long, long, long, unsigned int, HIP_vector_type<unsigned int,",
+          "calls": 14,
+          "ms": 0.019
+        },
+        {
+          "name": "void rms_norm_mul_rope_f32<64, false, float, true>(float const*, float*, int, int, int, long, long, long, long, long, lo",
+          "calls": 6,
+          "ms": 0.015
+        },
+        {
+          "name": "void concat_cont<unsigned int, 0>(unsigned int const*, unsigned int const*, unsigned int*, long, long, long, long, long,",
+          "calls": 12,
+          "ms": 0.015
+        },
+        {
+          "name": "pad_f32(float const*, unsigned long, unsigned long, unsigned long, unsigned long, float*, int, int, int, int, int, int, ",
+          "calls": 1,
+          "ms": 0.015
+        },
+        {
+          "name": "void k_bin_bcast<&(op_add(float, float)), float, float, float, float const*>(float const*, float const*, float*, unsigne",
+          "calls": 4,
+          "ms": 0.014
+        },
+        {
+          "name": "void rms_norm_mul_q8_1_f32<1024, 2, (mmq_q8_1_ds_layout)0, true>(float const*, float const*, float*, void*, int, int, in",
+          "calls": 6,
+          "ms": 0.011
+        },
+        {
+          "name": "_ZL16k_set_rows_quantIfl10block_q4_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q4_0_blockS2_PS0_EEEvPKT_PKT0_S4_lllllllllll",
+          "calls": 3,
+          "ms": 0.011
+        },
+        {
+          "name": "void k_bin_bcast_f32_vec4<&(op_add(float, float)), false, true>(HIP_vector_type<float, 4u> const*, float const*, HIP_vec",
+          "calls": 9,
+          "ms": 0.01
+        },
+        {
+          "name": "softcap_f32(float const*, float*, float, float, int)",
+          "calls": 4,
+          "ms": 0.01
+        },
+        {
+          "name": "void argmax_f32_stage2<64>(float const*, int const*, int*, int)",
+          "calls": 7,
+          "ms": 0.01
+        },
+        {
+          "name": "void unary_op_kernel<&(op_tanh(float)), float>(float const*, float*, int)",
+          "calls": 7,
+          "ms": 0.008
+        },
+        {
+          "name": "void fwht_cuda<128, float>(float const*, float*, long, float)",
+          "calls": 6,
+          "ms": 0.007
+        },
+        {
+          "name": "void fwht_cuda<64, float>(float const*, float*, long, float)",
+          "calls": 6,
+          "ms": 0.007
+        },
+        {
+          "name": "__amd_rocclr_copyBufferRectUnaligned",
+          "calls": 1,
+          "ms": 0.006
+        },
+        {
+          "name": "void k_get_rows<32, 1, &(dequantize_q8_0(void const*, long, int, HIP_vector_type<float, 2u>&)), float>(void const*, int ",
+          "calls": 4,
+          "ms": 0.006
+        },
+        {
+          "name": "_ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q8_0_blockS2_PS0_EEEvPKT_PKT0_S4_lllllllllll",
+          "calls": 3,
+          "ms": 0.005
+        }
+      ],
+      "v17_fusion_audit_kernels": [
+        {
+          "name": "void quantize_q8_1<float>(float const*, void*, long, long, long, long, long, unsigned int, HIP_vector_type<unsigned int,",
+          "calls": 14,
+          "ms": 0.019
+        },
+        {
+          "name": "void rms_norm_mul_q8_1_f32<1024, 2, (mmq_q8_1_ds_layout)0, true>(float const*, float const*, float*, void*, int, int, in",
+          "calls": 6,
+          "ms": 0.011
+        },
+        {
+          "name": "void fwht_cuda<128, float>(float const*, float*, long, float)",
+          "calls": 6,
+          "ms": 0.007
+        },
+        {
+          "name": "void fwht_cuda<64, float>(float const*, float*, long, float)",
+          "calls": 6,
+          "ms": 0.007
+        },
+        {
+          "name": "void flash_attn_stream_k_fixup_uniform<128, 5, 3, false>(float*, HIP_vector_type<float, 2u> const*, int, int, int, int, ",
+          "calls": 3,
+          "ms": 0.022
+        },
+        {
+          "name": "void unary_gated_op_kernel<&(op_silu(float)), float>(float const*, float const*, float*, long, long, long, long)",
+          "calls": 3,
+          "ms": 0.005
+        },
+        {
+          "name": "void rms_norm_f32<float, 1024, 1, true, true, false, false, float>(float const*, float*, int, int, int, long, long, long",
+          "calls": 2,
+          "ms": 0.004
+        }
+      ]
+    }
+  },
+  "v17_live_dspark_d65k_D5_M6_baseline": {
+    "target_verify": {
+      "passes_seen": 29,
+      "dispatches": 1745,
+      "dispatches_mean": 1736.52,
+      "max_scratch_bytes": 0,
+      "gpu_ms": 23.686,
+      "wall_ms": 30.142,
+      "host_gap_ms": 6.447,
+      "gpu_util_pct": 78.6,
+      "inter_dispatch_gap_us_p50": 3.44,
+      "top_kernels": [
+        {
+          "name": "void flash_attn_ext_f16<128, 128, 8, 4, false, false, false, (ggml_type)8, (ggml_type)2, true>(HIP_vector_type<float, 2u",
+          "calls": 48,
+          "ms": 4.502
+        },
+        {
+          "name": "void mul_mat_vec_q_moe<(ggml_type)20, 8, false>(void const*, void const*, int const*, ggml_cuda_mm_fusion_args_device, f",
+          "calls": 45,
+          "ms": 3.423
+        },
+        {
+          "name": "void mul_mat_q_few_wmma<(ggml_type)18, true, true>(char const*, HIP_vector_type<int, 4u> const*, float*, int, int, int, ",
+          "calls": 14,
+          "ms": 1.79
+        },
+        {
+          "name": "void mul_mat_q_few_wmma<(ggml_type)14, true, false>(char const*, HIP_vector_type<int, 4u> const*, float*, int, int, int,",
+          "calls": 119,
+          "ms": 1.782
+        },
+        {
+          "name": "void mul_mat_q_few_wmma<(ggml_type)21, true, true>(char const*, HIP_vector_type<int, 4u> const*, float*, int, int, int, ",
+          "calls": 10,
+          "ms": 1.337
+        },
+        {
+          "name": "void mul_mat_q_few_wmma<(ggml_type)13, true, false>(char const*, HIP_vector_type<int, 4u> const*, float*, int, int, int,",
+          "calls": 45,
+          "ms": 1.265
+        },
+        {
+          "name": "void mul_mat_q_few_wmma<(ggml_type)22, true, true>(char const*, HIP_vector_type<int, 4u> const*, float*, int, int, int, ",
+          "calls": 7,
+          "ms": 1.129
+        },
+        {
+          "name": "void mul_mat_q_few_wmma<(ggml_type)16, true, true>(char const*, HIP_vector_type<int, 4u> const*, float*, int, int, int, ",
+          "calls": 8,
+          "ms": 1.119
+        },
+        {
+          "name": "void mul_mat_q_few_wmma<(ggml_type)17, true, true>(char const*, HIP_vector_type<int, 4u> const*, float*, int, int, int, ",
+          "calls": 6,
+          "ms": 0.844
+        },
+        {
+          "name": "void depth_mix_f32<192, 4, false>(float const*, float const*, float const*, float*, int, int, int, int, long, long, long",
+          "calls": 87,
+          "ms": 0.487
+        },
+        {
+          "name": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 6, 0, (mmq_q8_1_ds_layout)0>(float const*, float const*, float const*, float ",
+          "calls": 36,
+          "ms": 0.465
+        },
+        {
+          "name": "void mul_mat_q_few_wmma<(ggml_type)12, true, false>(char const*, HIP_vector_type<int, 4u> const*, float*, int, int, int,",
+          "calls": 30,
+          "ms": 0.442
+        },
+        {
+          "name": "void mul_mat_f<__hip_bfloat162, 32, 6, 6>(__hip_bfloat162 const*, float const*, float*, int, int, int, int, int, int, in",
+          "calls": 64,
+          "ms": 0.417
+        },
+        {
+          "name": "void mul_mat_vec_q<(ggml_type)8, 6, false, false, false>(void const*, void const*, int const*, ggml_cuda_mm_fusion_args_",
+          "calls": 33.76,
+          "ms": 0.31
+        },
+        {
+          "name": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 6, -1, (mmq_q8_1_ds_layout)0>(float const*, float const*, float const*, float",
+          "calls": 24,
+          "ms": 0.303
+        },
+        {
+          "name": "void short_conv_f32<false, false, false>(ggml_cuda_short_conv_args)",
+          "calls": 88,
+          "ms": 0.301
+        },
+        {
+          "name": "void mul_mat_vec_q_moe<(ggml_type)19, 4, false>(void const*, void const*, int const*, ggml_cuda_mm_fusion_args_device, f",
+          "calls": 3,
+          "ms": 0.281
+        },
+        {
+          "name": "void mul_mat_vec_q_moe<(ggml_type)42, 4, false>(void const*, void const*, int const*, ggml_cuda_mm_fusion_args_device, f",
+          "calls": 3,
+          "ms": 0.258
+        },
+        {
+          "name": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 6, 2, (mmq_q8_1_ds_layout)0>(float const*, float const*, float const*, float ",
+          "calls": 19,
+          "ms": 0.251
+        },
+        {
+          "name": "void flash_attn_stream_k_fixup_uniform<128, 8, 4, false>(float*, HIP_vector_type<float, 2u> const*, int, int, int, int, ",
+          "calls": 48,
+          "ms": 0.204
+        },
+        {
+          "name": "void mul_mat_vec_f<float, float, 6, 256, false, false, float>(float const*, float const*, int const*, ggml_cuda_mm_fusio",
+          "calls": 48,
+          "ms": 0.195
+        },
+        {
+          "name": "void mul_mat_vec_q<(ggml_type)23, 6, false, false, false>(void const*, void const*, int const*, ggml_cuda_mm_fusion_args",
+          "calls": 18,
+          "ms": 0.19
+        },
+        {
+          "name": "void topk_moe_cuda<128, true>(float const*, float*, int*, float*, int, int, float, float, topk_moe_config)",
+          "calls": 48,
+          "ms": 0.173
+        },
+        {
+          "name": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 6, 0, (mmq_q8_1_ds_layout)1>(float const*, float const*, float const*, float ",
+          "calls": 13,
+          "ms": 0.169
+        },
+        {
+          "name": "void depth_mix_f32<192, 4, true>(float const*, float const*, float const*, float*, int, int, int, int, long, long, long,",
+          "calls": 32,
+          "ms": 0.147
+        }
+      ],
+      "v17_fusion_audit_kernels": [
+        {
+          "name": "void short_conv_f32<false, false, false>(ggml_cuda_short_conv_args)",
+          "calls": 88,
+          "ms": 0.301
+        },
+        {
+          "name": "void fwht_cuda<64, float>(float const*, float*, long, float)",
+          "calls": 50.38,
+          "ms": 0.061
+        },
+        {
+          "name": "void flash_attn_stream_k_fixup_uniform<128, 8, 4, false>(float*, HIP_vector_type<float, 2u> const*, int, int, int, int, ",
+          "calls": 48,
+          "ms": 0.204
+        },
+        {
+          "name": "void situ_f32_vec4_q8_1_mmvq<false>(HIP_vector_type<float, 4u> const*, HIP_vector_type<float, 4u> const*, HIP_vector_typ",
+          "calls": 48,
+          "ms": 0.144
+        },
+        {
+          "name": "void short_conv_f32<false, true, false>(ggml_cuda_short_conv_args)",
+          "calls": 40,
+          "ms": 0.137
+        },
+        {
+          "name": "void rms_norm_f32<float, 1024, 1, true, true, false, false, float>(float const*, float*, int, int, int, long, long, long",
+          "calls": 23.79,
+          "ms": 0.045
+        },
+        {
+          "name": "void rms_norm_mul_q8_1_f32<1024, 0, (mmq_q8_1_ds_layout)0, true>(float const*, float const*, float*, void*, int, int, in",
+          "calls": 16,
+          "ms": 0.028
+        },
+        {
+          "name": "void short_conv_f32<true, false, false>(ggml_cuda_short_conv_args)",
+          "calls": 16,
+          "ms": 0.079
+        },
+        {
+          "name": "void quantize_q8_1<float>(float const*, void*, long, long, long, long, long, unsigned int, HIP_vector_type<unsigned int,",
+          "calls": 15,
+          "ms": 0.023
+        },
+        {
+          "name": "void rms_norm_mul_q8_1_f32<1024, 0, (mmq_q8_1_ds_layout)1, true>(float const*, float const*, float*, void*, int, int, in",
+          "calls": 14,
+          "ms": 0.026
+        },
+        {
+          "name": "void rms_norm_mul_q8_1_f32<1024, 2, (mmq_q8_1_ds_layout)0, true>(float const*, float const*, float*, void*, int, int, in",
+          "calls": 11.38,
+          "ms": 0.021
+        },
+        {
+          "name": "void rms_norm_f32<float, 1024, 1, true, false, false, false, float>(float const*, float*, int, int, int, long, long, lon",
+          "calls": 11,
+          "ms": 0.017
+        },
+        {
+          "name": "void loop_ctrl_fused_f32<192, 4, 2, 6>(float const*, float const*, float const*, float const*, float const*, float*, flo",
+          "calls": 4,
+          "ms": 0.043
+        },
+        {
+          "name": "void fwht_cuda<128, float>(float const*, float*, long, float)",
+          "calls": 2.38,
+          "ms": 0.003
+        }
+      ]
+    },
+    "dspark_draft": {
+      "passes_seen": 32,
+      "dispatches": 194,
+      "dispatches_mean": 194.0,
+      "max_scratch_bytes": 0,
+      "gpu_ms": 2.146,
+      "wall_ms": 2.909,
+      "host_gap_ms": 0.767,
+      "gpu_util_pct": 73.8,
+      "inter_dispatch_gap_us_p50": 3.36,
+      "top_kernels": [
+        {
+          "name": "void mul_mat_q_few_wmma<(ggml_type)13, true, false>(char const*, HIP_vector_type<int, 4u> const*, float*, int, int, int,",
+          "calls": 1,
+          "ms": 0.59
+        },
+        {
+          "name": "void mul_mat_vec_q<(ggml_type)8, 6, false, false, false>(void const*, void const*, int const*, ggml_cuda_mm_fusion_args_",
+          "calls": 21,
+          "ms": 0.544
+        },
+        {
+          "name": "void flash_attn_ext_f16<128, 128, 8, 4, false, false, false, (ggml_type)8, (ggml_type)2, false>(HIP_vector_type<float, 2",
+          "calls": 3,
+          "ms": 0.312
+        },
+        {
+          "name": "void mul_mat_vec_q<(ggml_type)8, 1, true, true, false>(void const*, void const*, int const*, ggml_cuda_mm_fusion_args_de",
+          "calls": 5,
+          "ms": 0.308
+        },
+        {
+          "name": "void argmax_f32_stage1<256>(float const*, float*, int*, long, int)",
+          "calls": 9,
+          "ms": 0.041
+        },
+        {
+          "name": "void concat_cont<unsigned int, 1>(unsigned int const*, unsigned int const*, unsigned int*, long, long, long, long, long,",
+          "calls": 5,
+          "ms": 0.04
+        },
+        {
+          "name": "void mul_mat_vec_q<(ggml_type)8, 1, true, false, false>(void const*, void const*, int const*, ggml_cuda_mm_fusion_args_d",
+          "calls": 5,
+          "ms": 0.039
+        },
+        {
+          "name": "__amd_rocclr_copyBuffer",
+          "calls": 15,
+          "ms": 0.031
+        },
+        {
+          "name": "void quantize_q8_1<float>(float const*, void*, long, long, long, long, long, unsigned int, HIP_vector_type<unsigned int,",
+          "calls": 16,
+          "ms": 0.021
+        },
+        {
+          "name": "void concat_cont<unsigned int, 0>(unsigned int const*, unsigned int const*, unsigned int*, long, long, long, long, long,",
+          "calls": 15,
+          "ms": 0.018
+        },
+        {
+          "name": "void k_bin_bcast<&(op_add(float, float)), float, float, float, float const*>(float const*, float const*, float*, unsigne",
+          "calls": 5,
+          "ms": 0.018
+        },
+        {
+          "name": "pad_f32(float const*, unsigned long, unsigned long, unsigned long, unsigned long, float*, int, int, int, int, int, int, ",
+          "calls": 1,
+          "ms": 0.018
+        },
+        {
+          "name": "void flash_attn_stream_k_fixup_uniform<128, 8, 4, false>(float*, HIP_vector_type<float, 2u> const*, int, int, int, int, ",
+          "calls": 3,
+          "ms": 0.016
+        },
+        {
+          "name": "void rms_norm_mul_rope_f32<64, false, float, true>(float const*, float*, int, int, int, long, long, long, long, long, lo",
+          "calls": 6,
+          "ms": 0.015
+        },
+        {
+          "name": "void argmax_f32_stage2<64>(float const*, int const*, int*, int)",
+          "calls": 9,
+          "ms": 0.013
+        },
+        {
+          "name": "softcap_f32(float const*, float*, float, float, int)",
+          "calls": 5,
+          "ms": 0.012
+        },
+        {
+          "name": "void rms_norm_mul_q8_1_f32<1024, 2, (mmq_q8_1_ds_layout)0, true>(float const*, float const*, float*, void*, int, int, in",
+          "calls": 6,
+          "ms": 0.011
+        },
+        {
+          "name": "_ZL16k_set_rows_quantIfl10block_q4_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q4_0_blockS2_PS0_EEEvPKT_PKT0_S4_lllllllllll",
+          "calls": 3,
+          "ms": 0.011
+        },
+        {
+          "name": "void k_bin_bcast_f32_vec4<&(op_add(float, float)), false, true>(HIP_vector_type<float, 4u> const*, float const*, HIP_vec",
+          "calls": 10,
+          "ms": 0.011
+        },
+        {
+          "name": "void unary_op_kernel<&(op_tanh(float)), float>(float const*, float*, int)",
+          "calls": 9,
+          "ms": 0.01
+        },
+        {
+          "name": "__amd_rocclr_copyBufferRectUnaligned",
+          "calls": 1,
+          "ms": 0.008
+        },
+        {
+          "name": "void k_get_rows<32, 1, &(dequantize_q8_0(void const*, long, int, HIP_vector_type<float, 2u>&)), float>(void const*, int ",
+          "calls": 5,
+          "ms": 0.008
+        },
+        {
+          "name": "void fwht_cuda<128, float>(float const*, float*, long, float)",
+          "calls": 6,
+          "ms": 0.007
+        },
+        {
+          "name": "void fwht_cuda<64, float>(float const*, float*, long, float)",
+          "calls": 6,
+          "ms": 0.006
+        },
+        {
+          "name": "void unary_gated_op_kernel<&(op_silu(float)), float>(float const*, float const*, float*, long, long, long, long)",
+          "calls": 3,
+          "ms": 0.006
+        }
+      ],
+      "v17_fusion_audit_kernels": [
+        {
+          "name": "void quantize_q8_1<float>(float const*, void*, long, long, long, long, long, unsigned int, HIP_vector_type<unsigned int,",
+          "calls": 16,
+          "ms": 0.021
+        },
+        {
+          "name": "void rms_norm_mul_q8_1_f32<1024, 2, (mmq_q8_1_ds_layout)0, true>(float const*, float const*, float*, void*, int, int, in",
+          "calls": 6,
+          "ms": 0.011
+        },
+        {
+          "name": "void fwht_cuda<128, float>(float const*, float*, long, float)",
+          "calls": 6,
+          "ms": 0.007
+        },
+        {
+          "name": "void fwht_cuda<64, float>(float const*, float*, long, float)",
+          "calls": 6,
+          "ms": 0.006
+        },
+        {
+          "name": "void flash_attn_stream_k_fixup_uniform<128, 8, 4, false>(float*, HIP_vector_type<float, 2u> const*, int, int, int, int, ",
+          "calls": 3,
+          "ms": 0.016
+        },
+        {
+          "name": "void unary_gated_op_kernel<&(op_silu(float)), float>(float const*, float const*, float*, long, long, long, long)",
+          "calls": 3,
+          "ms": 0.006
+        },
+        {
+          "name": "void rms_norm_f32<float, 1024, 1, true, true, false, false, float>(float const*, float*, int, int, int, long, long, long",
+          "calls": 2,
+          "ms": 0.004
+        }
+      ]
+    }
+  },
+  "v18_live_dspark_d8k_D4_M5": {
+    "total_trace_dispatches": 132782,
+    "max_trace_scratch_bytes": 124,
+    "target_verify": {
+      "passes_sampled": 49,
+      "dispatches_per_pass": 1538,
+      "median_wall_ms": 24.508,
+      "median_gpu_busy_ms": 19.097,
+      "median_host_gap_ms": 5.41,
+      "gap_p50_us": 3.44,
+      "gap_p90_us": 3.56,
+      "max_scratch_bytes": 0,
+      "top_kernels_by_time": [
+        {
+          "kernel": "void mul_mat_q_few_wmma<",
+          "calls_per_pass": 239.0,
+          "total_us_per_pass": 9202.05,
+          "mean_us_per_call": 38.5
+        },
+        {
+          "kernel": "void mul_mat_vec_q_moe<",
+          "calls_per_pass": 51.0,
+          "total_us_per_pass": 3493.24,
+          "mean_us_per_call": 68.49
+        },
+        {
+          "kernel": "void flash_attn_ext_f16<128, 128, 5, 3, false, false, false,",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 1351.35,
+          "mean_us_per_call": 28.15
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 5, 0,",
+          "calls_per_pass": 49.0,
+          "total_us_per_pass": 592.8,
+          "mean_us_per_call": 12.1
+        },
+        {
+          "kernel": "void mul_mat_vec_q<",
+          "calls_per_pass": 47.0,
+          "total_us_per_pass": 434.03,
+          "mean_us_per_call": 9.23
+        },
+        {
+          "kernel": "void mul_mat_f<__hip_bfloat162, 32, 5, 6>",
+          "calls_per_pass": 64.0,
+          "total_us_per_pass": 415.35,
+          "mean_us_per_call": 6.49
+        },
+        {
+          "kernel": "void flash_attn_stream_k_fixup_uniform<128, 5, 3, true>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 313.0,
+          "mean_us_per_call": 6.52
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 5, -1,",
+          "calls_per_pass": 24.0,
+          "total_us_per_pass": 281.42,
+          "mean_us_per_call": 11.73
+        },
+        {
+          "kernel": "void short_conv_f32<false, false, false>",
+          "calls_per_pass": 88.0,
+          "total_us_per_pass": 268.43,
+          "mean_us_per_call": 3.05
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 5, 2,",
+          "calls_per_pass": 19.0,
+          "total_us_per_pass": 234.68,
+          "mean_us_per_call": 12.35
+        },
+        {
+          "kernel": "void mul_mat_vec_f<float, float, 5, 256, false, false, float>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 191.37,
+          "mean_us_per_call": 3.99
+        },
+        {
+          "kernel": "void depth_mix_f32<192, 4, false>",
+          "calls_per_pass": 34.0,
+          "total_us_per_pass": 191.06,
+          "mean_us_per_call": 5.62
+        },
+        {
+          "kernel": "void topk_moe_cuda<128, true>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 172.33,
+          "mean_us_per_call": 3.59
+        },
+        {
+          "kernel": "void depth_mix_f32<192, 4, true>",
+          "calls_per_pass": 32.0,
+          "total_us_per_pass": 146.03,
+          "mean_us_per_call": 4.56
+        },
+        {
+          "kernel": "void mul_mat_vec_f<__hip_bfloat16, float, 5, 256, false, false, float>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 143.5,
+          "mean_us_per_call": 2.99
+        },
+        {
+          "kernel": "void short_conv_moe_f32<true, false, 5, 8>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 137.67,
+          "mean_us_per_call": 2.87
+        },
+        {
+          "kernel": "void situ_f32_vec4_q8_1_mmvq<false>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 132.33,
+          "mean_us_per_call": 2.76
+        },
+        {
+          "kernel": "void quantize_mmq_few_id_q8_1<float,",
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 129.14,
+          "mean_us_per_call": 2.87
+        },
+        {
+          "kernel": "void short_conv_depth_mix_f32<192, true>",
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 127.97,
+          "mean_us_per_call": 8.0
+        },
+        {
+          "kernel": "void mul_mat_k16_l2_clip_f32<8, true, false>",
+          "calls_per_pass": 40.0,
+          "total_us_per_pass": 113.55,
+          "mean_us_per_call": 2.84
+        },
+        {
+          "kernel": "void depth_mix_rms_q8_f32<192, 0,",
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 109.06,
+          "mean_us_per_call": 6.82
+        },
+        {
+          "kernel": "void k_get_rows_float<float, float>",
+          "calls_per_pass": 49.0,
+          "total_us_per_pass": 87.36,
+          "mean_us_per_call": 1.78
+        },
+        {
+          "kernel": "void l2_clip_fwht128_set_rows_f32<",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 81.46,
+          "mean_us_per_call": 1.7
+        },
+        {
+          "kernel": "void rms_norm_fwht64_set_rows_f32<",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 78.44,
+          "mean_us_per_call": 1.63
+        },
+        {
+          "kernel": "void unary_mul_q8_1_f32<&",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 78.4,
+          "mean_us_per_call": 1.63
+        }
+      ],
+      "v18_tracked_kernels": {
+        "void depth_mix_f32<192, 4, false>": {
+          "calls_per_pass": 34.0,
+          "total_us_per_pass": 191.06,
+          "mean_us_per_call": 5.62
+        },
+        "void depth_mix_f32<192, 4, true>": {
+          "calls_per_pass": 32.0,
+          "total_us_per_pass": 146.03,
+          "mean_us_per_call": 4.56
+        },
+        "void depth_mix_rms_q8_f32<192, -1,": {
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 26.49,
+          "mean_us_per_call": 6.62
+        },
+        "void depth_mix_rms_q8_f32<192, 0,": {
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 109.06,
+          "mean_us_per_call": 6.82
+        },
+        "void depth_mix_rms_q8_f32<192, 2,": {
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 40.82,
+          "mean_us_per_call": 6.8
+        },
+        "void flash_attn_stream_k_fixup_uniform<128, 5, 3, true>": {
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 313.0,
+          "mean_us_per_call": 6.52
+        },
+        "void l2_clip_fwht128_f32<true, false>": {
+          "calls_per_pass": 40.0,
+          "total_us_per_pass": 62.32,
+          "mean_us_per_call": 1.56
+        },
+        "void l2_clip_fwht128_f32<true, true>": {
+          "calls_per_pass": 8.0,
+          "total_us_per_pass": 12.65,
+          "mean_us_per_call": 1.58
+        },
+        "void l2_clip_fwht128_set_rows_f32<": {
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 81.46,
+          "mean_us_per_call": 1.7
+        },
+        "void loop_ctrl_fused_f32<192, 4, 2, 5>": {
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 39.66,
+          "mean_us_per_call": 9.91
+        },
+        "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 5, -1,": {
+          "calls_per_pass": 24.0,
+          "total_us_per_pass": 281.42,
+          "mean_us_per_call": 11.73
+        },
+        "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 5, 0,": {
+          "calls_per_pass": 49.0,
+          "total_us_per_pass": 592.8,
+          "mean_us_per_call": 12.1
+        },
+        "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 5, 2,": {
+          "calls_per_pass": 19.0,
+          "total_us_per_pass": 234.68,
+          "mean_us_per_call": 12.35
+        },
+        "void mul_mat_k16_l2_clip_f32<8, true, false>": {
+          "calls_per_pass": 40.0,
+          "total_us_per_pass": 113.55,
+          "mean_us_per_call": 2.84
+        },
+        "void mul_mat_k16_l2_clip_f32<8, true, true>": {
+          "calls_per_pass": 8.0,
+          "total_us_per_pass": 23.5,
+          "mean_us_per_call": 2.94
+        },
+        "void quantize_mmq_few_id_q8_1<float,": {
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 129.14,
+          "mean_us_per_call": 2.87
+        },
+        "void quantize_mmq_few_q8_1<float,": {
+          "calls_per_pass": 35.0,
+          "total_us_per_pass": 52.18,
+          "mean_us_per_call": 1.49
+        },
+        "void quantize_q8_1<float>": {
+          "calls_per_pass": 15.0,
+          "total_us_per_pass": 22.91,
+          "mean_us_per_call": 1.53
+        },
+        "void rms_norm_fwht64_set_rows_f32<": {
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 78.44,
+          "mean_us_per_call": 1.63
+        },
+        "void short_conv_depth_mix_f32<192, false>": {
+          "calls_per_pass": 11.0,
+          "total_us_per_pass": 76.22,
+          "mean_us_per_call": 6.93
+        },
+        "void short_conv_depth_mix_f32<192, true>": {
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 127.97,
+          "mean_us_per_call": 8.0
+        },
+        "void short_conv_f32<false, false, false>": {
+          "calls_per_pass": 88.0,
+          "total_us_per_pass": 268.43,
+          "mean_us_per_call": 3.05
+        },
+        "void short_conv_f32<false, true, false>": {
+          "calls_per_pass": 13.0,
+          "total_us_per_pass": 39.15,
+          "mean_us_per_call": 3.01
+        },
+        "void short_conv_f32<true, false, false>": {
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 69.83,
+          "mean_us_per_call": 4.36
+        },
+        "void short_conv_moe_f32<true, false, 5, 8>": {
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 137.67,
+          "mean_us_per_call": 2.87
+        }
+      }
+    },
+    "dspark_draft": {
+      "passes_sampled": 51,
+      "dispatches_per_pass": 169,
+      "median_wall_ms": 2.433,
+      "median_gpu_busy_ms": 1.778,
+      "median_host_gap_ms": 0.659,
+      "gap_p50_us": 3.36,
+      "gap_p90_us": 3.48,
+      "max_scratch_bytes": 0,
+      "top_kernels_by_time": [
+        {
+          "kernel": "void mul_mat_vec_q<",
+          "calls_per_pass": 29.0,
+          "total_us_per_pass": 814.7,
+          "mean_us_per_call": 28.09
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 585.77,
+          "mean_us_per_call": 585.77
+        },
+        {
+          "kernel": "void flash_attn_ext_f16<128, 128, 5, 3, false, false, false,",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 73.93,
+          "mean_us_per_call": 24.64
+        },
+        {
+          "kernel": "__amd_rocclr_copyBuffer",
+          "calls_per_pass": 14.0,
+          "total_us_per_pass": 31.35,
+          "mean_us_per_call": 2.24
+        },
+        {
+          "kernel": "void argmax_f32_stage1<256>",
+          "calls_per_pass": 7.0,
+          "total_us_per_pass": 30.5,
+          "mean_us_per_call": 4.36
+        },
+        {
+          "kernel": "void concat_cont<unsigned int, 1>",
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 26.19,
+          "mean_us_per_call": 6.55
+        },
+        {
+          "kernel": "void flash_attn_stream_k_fixup_uniform<128, 5, 3, true>",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 23.39,
+          "mean_us_per_call": 7.8
+        },
+        {
+          "kernel": "void quantize_q8_1<float>",
+          "calls_per_pass": 14.0,
+          "total_us_per_pass": 18.04,
+          "mean_us_per_call": 1.29
+        },
+        {
+          "kernel": "void k_bin_bcast_f32_vec4<&",
+          "calls_per_pass": 15.0,
+          "total_us_per_pass": 16.95,
+          "mean_us_per_call": 1.13
+        },
+        {
+          "kernel": "void k_bin_bcast<&",
+          "calls_per_pass": 5.0,
+          "total_us_per_pass": 15.59,
+          "mean_us_per_call": 3.12
+        },
+        {
+          "kernel": "pad_f32",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 14.99,
+          "mean_us_per_call": 14.99
+        },
+        {
+          "kernel": "void concat_cont<unsigned int, 0>",
+          "calls_per_pass": 12.0,
+          "total_us_per_pass": 14.72,
+          "mean_us_per_call": 1.23
+        },
+        {
+          "kernel": "void rms_norm_mul_rope_f32<64, false, float, true>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 14.72,
+          "mean_us_per_call": 2.45
+        },
+        {
+          "kernel": "void unary_op_kernel<&",
+          "calls_per_pass": 10.0,
+          "total_us_per_pass": 11.14,
+          "mean_us_per_call": 1.11
+        },
+        {
+          "kernel": "_ZL16k_set_rows_quantIfl10block_q4_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q4_0_blockS2_PS0_EEEvPKT_PKT0_S4_llllllllllllll15HIP_vector_typeIjLj3EESF_SF_SF_SF_",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 11.0,
+          "mean_us_per_call": 3.67
+        },
+        {
+          "kernel": "void rms_norm_mul_q8_1_f32<1024, 2,",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 10.57,
+          "mean_us_per_call": 1.76
+        },
+        {
+          "kernel": "void argmax_f32_stage2<64>",
+          "calls_per_pass": 7.0,
+          "total_us_per_pass": 10.04,
+          "mean_us_per_call": 1.43
+        },
+        {
+          "kernel": "softcap_f32",
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 9.65,
+          "mean_us_per_call": 2.41
+        },
+        {
+          "kernel": "void fwht_cuda<128, float>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 6.76,
+          "mean_us_per_call": 1.13
+        },
+        {
+          "kernel": "void k_get_rows<32, 1, &",
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 6.53,
+          "mean_us_per_call": 1.63
+        },
+        {
+          "kernel": "__amd_rocclr_copyBufferRectUnaligned",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 5.95,
+          "mean_us_per_call": 5.95
+        },
+        {
+          "kernel": "void unary_gated_op_kernel<&",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 5.41,
+          "mean_us_per_call": 1.8
+        },
+        {
+          "kernel": "_ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q8_0_blockS2_PS0_EEEvPKT_PKT0_S4_llllllllllllll15HIP_vector_typeIjLj3EESF_SF_SF_SF_",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 5.17,
+          "mean_us_per_call": 1.72
+        },
+        {
+          "kernel": "void rms_norm_f32<float, 1024, 1, true, true, false, false, float>",
+          "calls_per_pass": 2.0,
+          "total_us_per_pass": 4.01,
+          "mean_us_per_call": 2.01
+        },
+        {
+          "kernel": "void cpy_q_f32<&",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 3.59,
+          "mean_us_per_call": 3.59
+        }
+      ],
+      "v18_tracked_kernels": {
+        "_ZL16k_set_rows_quantIfl10block_q4_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q4_0_blockS2_PS0_EEEvPKT_PKT0_S4_llllllllllllll15HIP_vector_typeIjLj3EESF_SF_SF_SF_": {
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 11.0,
+          "mean_us_per_call": 3.67
+        },
+        "_ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q8_0_blockS2_PS0_EEEvPKT_PKT0_S4_llllllllllllll15HIP_vector_typeIjLj3EESF_SF_SF_SF_": {
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 5.17,
+          "mean_us_per_call": 1.72
+        },
+        "void flash_attn_stream_k_fixup_uniform<128, 5, 3, true>": {
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 23.39,
+          "mean_us_per_call": 7.8
+        },
+        "void fwht_cuda<128, float>": {
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 6.76,
+          "mean_us_per_call": 1.13
+        },
+        "void fwht_cuda<64, float>": {
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 3.27,
+          "mean_us_per_call": 1.09
+        },
+        "void quantize_mmq_few_q8_1<float,": {
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 1.45,
+          "mean_us_per_call": 1.45
+        },
+        "void quantize_q8_1<float>": {
+          "calls_per_pass": 14.0,
+          "total_us_per_pass": 18.04,
+          "mean_us_per_call": 1.29
+        }
+      }
+    }
+  },
+  "v18_live_dspark_d65k_D5_M6_adaptive": {
+    "total_trace_dispatches": 314821,
+    "max_trace_scratch_bytes": 124,
+    "target_verify": {
+      "passes_sampled": 50,
+      "dispatches_per_pass": 1538,
+      "median_wall_ms": 29.12,
+      "median_gpu_busy_ms": 23.661,
+      "median_host_gap_ms": 5.48,
+      "gap_p50_us": 3.44,
+      "gap_p90_us": 3.56,
+      "max_scratch_bytes": 0,
+      "top_kernels_by_time": [
+        {
+          "kernel": "void mul_mat_q_few_wmma<",
+          "calls_per_pass": 239.0,
+          "total_us_per_pass": 9703.34,
+          "mean_us_per_call": 40.6
+        },
+        {
+          "kernel": "void flash_attn_ext_f16<128, 128, 8, 4, false, false, false,",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 4775.6,
+          "mean_us_per_call": 99.49
+        },
+        {
+          "kernel": "void mul_mat_vec_q_moe<",
+          "calls_per_pass": 51.0,
+          "total_us_per_pass": 4041.97,
+          "mean_us_per_call": 79.25
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 6, 0,",
+          "calls_per_pass": 49.0,
+          "total_us_per_pass": 632.31,
+          "mean_us_per_call": 12.9
+        },
+        {
+          "kernel": "void mul_mat_vec_q<",
+          "calls_per_pass": 47.0,
+          "total_us_per_pass": 471.58,
+          "mean_us_per_call": 10.03
+        },
+        {
+          "kernel": "void mul_mat_f<__hip_bfloat162, 32, 6, 6>",
+          "calls_per_pass": 64.0,
+          "total_us_per_pass": 415.36,
+          "mean_us_per_call": 6.49
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 6, -1,",
+          "calls_per_pass": 24.0,
+          "total_us_per_pass": 303.11,
+          "mean_us_per_call": 12.63
+        },
+        {
+          "kernel": "void short_conv_f32<false, false, false>",
+          "calls_per_pass": 88.0,
+          "total_us_per_pass": 298.79,
+          "mean_us_per_call": 3.4
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 6, 2,",
+          "calls_per_pass": 19.0,
+          "total_us_per_pass": 249.61,
+          "mean_us_per_call": 13.14
+        },
+        {
+          "kernel": "void flash_attn_stream_k_fixup_uniform<128, 8, 4, true>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 217.92,
+          "mean_us_per_call": 4.54
+        },
+        {
+          "kernel": "void mul_mat_vec_f<float, float, 6, 256, false, false, float>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 194.76,
+          "mean_us_per_call": 4.06
+        },
+        {
+          "kernel": "void depth_mix_f32<192, 4, false>",
+          "calls_per_pass": 34.0,
+          "total_us_per_pass": 192.92,
+          "mean_us_per_call": 5.67
+        },
+        {
+          "kernel": "void topk_moe_cuda<128, true>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 172.04,
+          "mean_us_per_call": 3.58
+        },
+        {
+          "kernel": "void depth_mix_f32<192, 4, true>",
+          "calls_per_pass": 32.0,
+          "total_us_per_pass": 146.76,
+          "mean_us_per_call": 4.59
+        },
+        {
+          "kernel": "void mul_mat_vec_f<__hip_bfloat16, float, 6, 256, false, false, float>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 145.17,
+          "mean_us_per_call": 3.02
+        },
+        {
+          "kernel": "void situ_f32_vec4_q8_1_mmvq<false>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 144.18,
+          "mean_us_per_call": 3.0
+        },
+        {
+          "kernel": "void quantize_mmq_few_id_q8_1<float,",
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 135.33,
+          "mean_us_per_call": 3.01
+        },
+        {
+          "kernel": "void short_conv_moe_f32<true, false, 6, 8>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 134.89,
+          "mean_us_per_call": 2.81
+        },
+        {
+          "kernel": "void short_conv_depth_mix_f32<192, true>",
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 128.47,
+          "mean_us_per_call": 8.03
+        },
+        {
+          "kernel": "void mul_mat_k16_l2_clip_f32<8, true, false>",
+          "calls_per_pass": 40.0,
+          "total_us_per_pass": 120.31,
+          "mean_us_per_call": 3.01
+        },
+        {
+          "kernel": "void depth_mix_rms_q8_f32<192, 0,",
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 109.25,
+          "mean_us_per_call": 6.83
+        },
+        {
+          "kernel": "void k_get_rows_float<float, float>",
+          "calls_per_pass": 49.0,
+          "total_us_per_pass": 86.83,
+          "mean_us_per_call": 1.77
+        },
+        {
+          "kernel": "void l2_clip_fwht128_set_rows_f32<",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 80.47,
+          "mean_us_per_call": 1.68
+        },
+        {
+          "kernel": "void unary_mul_q8_1_f32<&",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 80.32,
+          "mean_us_per_call": 1.67
+        },
+        {
+          "kernel": "void short_conv_f32<true, false, false>",
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 78.62,
+          "mean_us_per_call": 4.91
+        }
+      ],
+      "v18_tracked_kernels": {
+        "void depth_mix_f32<192, 4, false>": {
+          "calls_per_pass": 34.0,
+          "total_us_per_pass": 192.92,
+          "mean_us_per_call": 5.67
+        },
+        "void depth_mix_f32<192, 4, true>": {
+          "calls_per_pass": 32.0,
+          "total_us_per_pass": 146.76,
+          "mean_us_per_call": 4.59
+        },
+        "void depth_mix_rms_q8_f32<192, -1,": {
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 26.38,
+          "mean_us_per_call": 6.6
+        },
+        "void depth_mix_rms_q8_f32<192, 0,": {
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 109.25,
+          "mean_us_per_call": 6.83
+        },
+        "void depth_mix_rms_q8_f32<192, 2,": {
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 40.79,
+          "mean_us_per_call": 6.8
+        },
+        "void flash_attn_stream_k_fixup_uniform<128, 8, 4, true>": {
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 217.92,
+          "mean_us_per_call": 4.54
+        },
+        "void l2_clip_fwht128_f32<true, false>": {
+          "calls_per_pass": 40.0,
+          "total_us_per_pass": 62.26,
+          "mean_us_per_call": 1.56
+        },
+        "void l2_clip_fwht128_f32<true, true>": {
+          "calls_per_pass": 8.0,
+          "total_us_per_pass": 12.78,
+          "mean_us_per_call": 1.6
+        },
+        "void l2_clip_fwht128_set_rows_f32<": {
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 80.47,
+          "mean_us_per_call": 1.68
+        },
+        "void loop_ctrl_fused_f32<192, 4, 2, 6>": {
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 43.15,
+          "mean_us_per_call": 10.79
+        },
+        "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 6, -1,": {
+          "calls_per_pass": 24.0,
+          "total_us_per_pass": 303.11,
+          "mean_us_per_call": 12.63
+        },
+        "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 6, 0,": {
+          "calls_per_pass": 49.0,
+          "total_us_per_pass": 632.31,
+          "mean_us_per_call": 12.9
+        },
+        "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 6, 2,": {
+          "calls_per_pass": 19.0,
+          "total_us_per_pass": 249.61,
+          "mean_us_per_call": 13.14
+        },
+        "void mul_mat_k16_l2_clip_f32<8, true, false>": {
+          "calls_per_pass": 40.0,
+          "total_us_per_pass": 120.31,
+          "mean_us_per_call": 3.01
+        },
+        "void mul_mat_k16_l2_clip_f32<8, true, true>": {
+          "calls_per_pass": 8.0,
+          "total_us_per_pass": 24.87,
+          "mean_us_per_call": 3.11
+        },
+        "void quantize_mmq_few_id_q8_1<float,": {
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 135.33,
+          "mean_us_per_call": 3.01
+        },
+        "void quantize_mmq_few_q8_1<float,": {
+          "calls_per_pass": 35.0,
+          "total_us_per_pass": 53.14,
+          "mean_us_per_call": 1.52
+        },
+        "void quantize_q8_1<float>": {
+          "calls_per_pass": 15.0,
+          "total_us_per_pass": 23.37,
+          "mean_us_per_call": 1.56
+        },
+        "void rms_norm_fwht64_set_rows_f32<": {
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 77.67,
+          "mean_us_per_call": 1.62
+        },
+        "void short_conv_depth_mix_f32<192, false>": {
+          "calls_per_pass": 11.0,
+          "total_us_per_pass": 77.95,
+          "mean_us_per_call": 7.09
+        },
+        "void short_conv_depth_mix_f32<192, true>": {
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 128.47,
+          "mean_us_per_call": 8.03
+        },
+        "void short_conv_f32<false, false, false>": {
+          "calls_per_pass": 88.0,
+          "total_us_per_pass": 298.79,
+          "mean_us_per_call": 3.4
+        },
+        "void short_conv_f32<false, true, false>": {
+          "calls_per_pass": 13.0,
+          "total_us_per_pass": 43.98,
+          "mean_us_per_call": 3.38
+        },
+        "void short_conv_f32<true, false, false>": {
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 78.62,
+          "mean_us_per_call": 4.91
+        },
+        "void short_conv_moe_f32<true, false, 6, 8>": {
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 134.89,
+          "mean_us_per_call": 2.81
+        }
+      }
+    },
+    "dspark_draft": {
+      "passes_sampled": 51,
+      "dispatches_per_pass": 191,
+      "median_wall_ms": 2.922,
+      "median_gpu_busy_ms": 2.167,
+      "median_host_gap_ms": 0.752,
+      "gap_p50_us": 3.36,
+      "gap_p90_us": 3.48,
+      "max_scratch_bytes": 0,
+      "top_kernels_by_time": [
+        {
+          "kernel": "void mul_mat_vec_q<",
+          "calls_per_pass": 31.0,
+          "total_us_per_pass": 890.88,
+          "mean_us_per_call": 28.74
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 587.13,
+          "mean_us_per_call": 587.13
+        },
+        {
+          "kernel": "void flash_attn_ext_f16<128, 128, 8, 4, false, false, false,",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 339.21,
+          "mean_us_per_call": 113.07
+        },
+        {
+          "kernel": "void argmax_f32_stage1<256>",
+          "calls_per_pass": 9.0,
+          "total_us_per_pass": 41.11,
+          "mean_us_per_call": 4.57
+        },
+        {
+          "kernel": "void concat_cont<unsigned int, 1>",
+          "calls_per_pass": 5.0,
+          "total_us_per_pass": 39.42,
+          "mean_us_per_call": 7.88
+        },
+        {
+          "kernel": "__amd_rocclr_copyBuffer",
+          "calls_per_pass": 15.0,
+          "total_us_per_pass": 31.9,
+          "mean_us_per_call": 2.13
+        },
+        {
+          "kernel": "void quantize_q8_1<float>",
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 21.11,
+          "mean_us_per_call": 1.32
+        },
+        {
+          "kernel": "void k_bin_bcast_f32_vec4<&",
+          "calls_per_pass": 18.0,
+          "total_us_per_pass": 20.93,
+          "mean_us_per_call": 1.16
+        },
+        {
+          "kernel": "void k_bin_bcast<&",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 19.71,
+          "mean_us_per_call": 3.29
+        },
+        {
+          "kernel": "void concat_cont<unsigned int, 0>",
+          "calls_per_pass": 15.0,
+          "total_us_per_pass": 18.41,
+          "mean_us_per_call": 1.23
+        },
+        {
+          "kernel": "pad_f32",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 17.67,
+          "mean_us_per_call": 17.67
+        },
+        {
+          "kernel": "void flash_attn_stream_k_fixup_uniform<128, 8, 4, true>",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 16.71,
+          "mean_us_per_call": 5.57
+        },
+        {
+          "kernel": "void rms_norm_mul_rope_f32<64, false, float, true>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 14.75,
+          "mean_us_per_call": 2.46
+        },
+        {
+          "kernel": "void unary_op_kernel<&",
+          "calls_per_pass": 13.0,
+          "total_us_per_pass": 14.71,
+          "mean_us_per_call": 1.13
+        },
+        {
+          "kernel": "void argmax_f32_stage2<64>",
+          "calls_per_pass": 9.0,
+          "total_us_per_pass": 12.97,
+          "mean_us_per_call": 1.44
+        },
+        {
+          "kernel": "softcap_f32",
+          "calls_per_pass": 5.0,
+          "total_us_per_pass": 12.0,
+          "mean_us_per_call": 2.4
+        },
+        {
+          "kernel": "_ZL16k_set_rows_quantIfl10block_q4_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q4_0_blockS2_PS0_EEEvPKT_PKT0_S4_llllllllllllll15HIP_vector_typeIjLj3EESF_SF_SF_SF_",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 11.19,
+          "mean_us_per_call": 3.73
+        },
+        {
+          "kernel": "void rms_norm_mul_q8_1_f32<1024, 2,",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 10.62,
+          "mean_us_per_call": 1.77
+        },
+        {
+          "kernel": "void k_get_rows<32, 1, &",
+          "calls_per_pass": 5.0,
+          "total_us_per_pass": 7.93,
+          "mean_us_per_call": 1.59
+        },
+        {
+          "kernel": "__amd_rocclr_copyBufferRectUnaligned",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 7.62,
+          "mean_us_per_call": 7.62
+        },
+        {
+          "kernel": "void fwht_cuda<128, float>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 6.6,
+          "mean_us_per_call": 1.1
+        },
+        {
+          "kernel": "void unary_gated_op_kernel<&",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 5.67,
+          "mean_us_per_call": 1.89
+        },
+        {
+          "kernel": "_ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q8_0_blockS2_PS0_EEEvPKT_PKT0_S4_llllllllllllll15HIP_vector_typeIjLj3EESF_SF_SF_SF_",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 5.19,
+          "mean_us_per_call": 1.73
+        },
+        {
+          "kernel": "void rms_norm_f32<float, 1024, 1, true, true, false, false, float>",
+          "calls_per_pass": 2.0,
+          "total_us_per_pass": 4.05,
+          "mean_us_per_call": 2.03
+        },
+        {
+          "kernel": "void cpy_q_f32<&",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 3.59,
+          "mean_us_per_call": 3.59
+        }
+      ],
+      "v18_tracked_kernels": {
+        "_ZL16k_set_rows_quantIfl10block_q4_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q4_0_blockS2_PS0_EEEvPKT_PKT0_S4_llllllllllllll15HIP_vector_typeIjLj3EESF_SF_SF_SF_": {
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 11.19,
+          "mean_us_per_call": 3.73
+        },
+        "_ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q8_0_blockS2_PS0_EEEvPKT_PKT0_S4_llllllllllllll15HIP_vector_typeIjLj3EESF_SF_SF_SF_": {
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 5.19,
+          "mean_us_per_call": 1.73
+        },
+        "void flash_attn_stream_k_fixup_uniform<128, 8, 4, true>": {
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 16.71,
+          "mean_us_per_call": 5.57
+        },
+        "void fwht_cuda<128, float>": {
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 6.6,
+          "mean_us_per_call": 1.1
+        },
+        "void fwht_cuda<64, float>": {
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 3.3,
+          "mean_us_per_call": 1.1
+        },
+        "void quantize_mmq_few_q8_1<float,": {
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 1.46,
+          "mean_us_per_call": 1.46
+        },
+        "void quantize_q8_1<float>": {
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 21.11,
+          "mean_us_per_call": 1.32
+        }
+      }
+    }
+  },
+  "dispatch_delta_v18_vs_v17": {
+    "v17_d8k_D4_target_verify_dispatches": 1745,
+    "v18_d8k_D4_target_verify_dispatches": 1538,
+    "target_verify_dispatch_delta_d8k": -207,
+    "v17_d65k_D5_target_verify_dispatches": 1745,
+    "v18_d65k_D5_target_verify_dispatches": 1538,
+    "target_verify_dispatch_delta_d65k": -207,
+    "v17_d8k_D4_dspark_draft_dispatches": 172,
+    "v18_d8k_D4_dspark_draft_dispatches": 169,
+    "dspark_draft_dispatch_delta_d8k": -3,
+    "v17_d65k_D5_dspark_draft_dispatches": 194,
+    "v18_d65k_D5_dspark_draft_dispatches": 191,
+    "dspark_draft_dispatch_delta_d65k": -3,
+    "v17_d65k_D5_target_host_gap_ms": 6.447,
+    "v18_d65k_D5_target_host_gap_ms": 5.48,
+    "max_trace_scratch_bytes": 124,
+    "v17_d8k_D4_target_host_gap_ms": 6.375,
+    "v18_d8k_D4_target_host_gap_ms": 5.41,
+    "host_gap_delta_d8k_ms": -0.965,
+    "host_gap_delta_d65k_ms": -0.967,
+    "target_verify_max_scratch_bytes": 0,
+    "dspark_draft_max_scratch_bytes": 0,
+    "prefill_nonzero_scratch_kernels": {
+      "void flash_attn_ext_f16<128, 128, 16, 4, false, false, false,": 124,
+      "void flash_attn_tile<128, 128, 4, 1, false, true,": 32,
+      "void flash_attn_tile<128, 128, 8, 1, false, true,": 32
+    }
+  },
+  "per_commit_dispatch_accounting_target_verify": {
+    "v17_baseline_dispatches": 1745,
+    "v18_measured_dispatches": 1538,
+    "net_delta_dispatches": -207,
+    "breakdown": [
+      {
+        "commit": "e2aeabd2f",
+        "pr": "PR-20",
+        "label": "18a-1 FLASH_ATTN_EXT -> FWHT<64> matcher fix",
+        "target_verify_delta": -48,
+        "dspark_draft_delta": -3
+      },
+      {
+        "commit": "f82bdeff4",
+        "pr": "PR-21",
+        "label": "18a-3 mul_mat_k16_f32 + l2_clip_f32<K=16> fusion",
+        "target_verify_delta": -48,
+        "dspark_draft_delta": 0
+      },
+      {
+        "commit": "54f593e95",
+        "pr": "PR-22",
+        "label": "18a-2 Q=1 depth_mix + [VIEW->CONT] + RMS_NORM + MUL + Q8_1 fusion (26 live calls incl. 20 CONT elisions)",
+        "target_verify_delta": -68,
+        "dspark_draft_delta": 0
+      },
+      {
+        "commit": "a92aedbf5",
+        "pr": "PR-23",
+        "label": "18a-4 short_conv(has_res=true) + depth_mix [+ RMS_NORM + MUL] fusion (16 do_rms=true + 11 do_rms=false)",
+        "target_verify_delta": -43,
+        "dspark_draft_delta": 0
+      }
+    ]
+  }
+}

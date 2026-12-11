@@ -171,6 +171,26 @@ Four PRs are **immediately standalone on `origin/master`** (`PR-1`, `PR-2`, `PR-
 - **Summary:** Adds opt-in `--spec-draft-n-max-long N` (default `0`, disabled) and `--spec-draft-long-ctx-threshold TOKENS` (default `32768`) so speculative drafting can switch from `n_max=4` (`M=5`, fitting one 16-wide WMMA tile for `gqa_ratio=3`) below `32K` to `n_max=5` (`M=6`) at `>= 32K` where KV-cache bandwidth dominates, while sizing `common_speculative_n_max()`, `ctx_dft` `per_seq` outputs, and `need_n_rs_seq()` recurrent rollback slots to `max(n_max, n_max_long)`.
 - **Verification:** `test-chat` `100%` PASS; zero behavioral change when unset (`0`); bit-exact `D4` below `32K` and bit-exact `D5` at `>= 32K`; counterbalanced V17 ABBA lifts `d=8K +1.94%`, `d=48K +4.74%`, **`d=90K +11.80%`**, `warm_agent_16k +2.35%`, and `diverse_fixed_decode +3.84%` (`J/tok -4.35%`).
 
+#### PR-20 (`18a-1` — V18 Promoted): Fix `FLASH_ATTN_EXT -> FWHT<64>` Matcher (Noop-View Skipping + Safe Post-FA Buffer Reuse)
+- **Commit (on `v18-opt`):** `e2aeabd2f` (`v18_release/patches/0001-cuda-fix-FLASH_ATTN_EXT-FWHT-64-matcher-skip-noop-vi.patch`) | **Files (1, `+83 / -55`):** `ggml/src/ggml-cuda/fusion.cu`
+- **Summary:** Fixes the `FLASH_ATTN_EXT -> FWHT<64>` graph-fusion matcher to skip unrelated `ggml_cuda_is_view_or_noop` nodes between reshapes/permutes and safely permit `fwht->data` to reuse freed `fa` input buffers (safe because `flash_attn_stream_k_fixup_uniform` executes strictly after `flash_attn_ext_f16` on the same HIP stream), unlocking the in-register `FWHT<64>` epilogue across all attention layers.
+- **Verification:** **`0 B` spill** (`25` VGPRs) on `gfx1201`; `FLASH_ATTN_EXT` `4485/4485` PASS; `0.00000000` KLD & bit-exact SHAs; removes **`-48` target-verify + `-3` DSpark-draft dispatches/pass** (`48/48` target + `3/3` DSpark fused in live `rocprofv3`).
+
+#### PR-21 (`18a-3` — V18 Promoted): Fuse `l2_clip_f32<K=16>` into `mul_mat_k16_f32`
+- **Commit (on `v18-opt`):** `f82bdeff4` (`v18_release/patches/0002-cuda-fuse-l2_clip_f32-K-16-into-mul_mat_k16_f32-0B-s.patch`) | **Files (3, `+246 / -0`):** `ggml/src/ggml-cuda/fusion.cu`, `ggml/src/ggml-cuda/inkling2.cu`, `ggml/src/ggml-cuda/inkling2.cuh`
+- **Summary:** Adds `mul_mat_k16_l2_clip_f32<BN, has_w, has_f>` fusing `K=16` L2 norm clipping + optional weight/bias directly into `mul_mat_k16_f32`. Uses an inline `asm volatile("" : "+v"(xi2));` barrier before `warp_reduce_sum<16>` so LLVM `-ffp-contract=fast` emits exact `v_add_f32_dpp` (preventing `v_fmac_f32_e32` 1-ULP contraction drift).
+- **Verification:** **`0 B` spill** (`89–91` VGPRs across 8 instantiations) on `gfx1201`; `L2_NORM` `100%` PASS; `0.00000000` KLD & bit-exact SHAs; removes **`-48` target-verify dispatches/pass** (`40` SWA + `8` full-attn fused at `3.01–3.11 µs/call` in live `rocprofv3`).
+
+#### PR-22 (`18a-2` — V18 Promoted): Fuse `Q=1 depth_mix + [VIEW->CONT] + RMS_NORM + MUL + Q8_1` Pre-Quantization
+- **Commit (on `v18-opt`):** `54f593e95` (`v18_release/patches/0003-cuda-fuse-Q-1-depth_mix-RMS_NORM-MUL-Q8_1-pre-quanti.patch`) | **Files (3, `+439 / -1`):** `ggml/src/ggml-cuda/fusion.cu`, `ggml/src/ggml-cuda/inkling2.cu`, `ggml/src/ggml-cuda/inkling2.cuh`
+- **Summary:** Adds `depth_mix_rms_q8_f32<192, cache_kind, ds_layout>` (guarded to `T <= 16` decode/verify-only so `T=1024` prefill keeps full occupancy), folding `Q=1 depth_mix`, optional `VIEW->CONT`, `RMS_NORM`, `MUL`, and intra-pass `Q8_1` cache pre-quantization with exact `norm.cu` FMA reduction order and exact `GGML_CUDA_Q8_CACHE_MMQ_FEW_WMMA` cache key (`mul->nb[1..3], 0`).
+- **Verification:** **`0 B` spill** (`48–53` VGPRs) on `gfx1201`; `RMS_NORM` / `MUL` `100%` PASS; `0.00000000` KLD & bit-exact SHAs; removes **`-68` target-verify dispatches/pass** (`26` fused sites + `20` `CONT` elisions in live `rocprofv3`).
+
+#### PR-23 (`18a-4` — V18 Promoted): Fuse `short_conv(has_res=true, K=4, S=1, T<=16) + Q=1 depth_mix [+ RMS_NORM + MUL]`
+- **Commit (on `v18-opt`):** `a92aedbf5` (`v18_release/patches/0004-cuda-fuse-short_conv-has_res-true-depth_mix-RMS_NORM.patch`) | **Files (3, `+413 / -0`):** `ggml/src/ggml-cuda/fusion.cu`, `ggml/src/ggml-cuda/inkling2.cu`, `ggml/src/ggml-cuda/inkling2.cuh`
+- **Summary:** Adds `short_conv_depth_mix_f32<192, do_rms>` fusing `short_conv(has_res=true)` with downstream `Q=1 depth_mix` (and optional `RMS_NORM + MUL`), cutting per-call GPU time to `7.09 µs` (`do_rms=false`) and `8.03 µs` (`do_rms=true`) vs `12.04 / 17.34 µs` unfused.
+- **Verification:** **`0 B` spill** (`80–86` VGPRs) on `gfx1201`; `SSM_CONV` / `RMS_NORM` `100%` PASS; `0.00000000` KLD & bit-exact SHAs; removes **`-43` target-verify dispatches/pass** (`16` `do_rms=true` + `11` `do_rms=false`). Full V18 Wave 2 reduces target-verify dispatches **`1,745 -> 1,538` (`-207`, `-11.86%`; cumulative `-438` vs V16 `-22.17%`)**, lifting `d=8K +1.70%`, `d=48K +1.72%`, `d=90K +1.13%`, `warm_agent_16k +1.79%`, `diverse +1.68%` (`-1.12%` J/tok), and Gate 4A 12-task wall **`-2.34%`** (`-2.30%` energy).
+
 ---
 
 ## 4. Hygiene & Sign-Off Checklist Before Pushing Upstream
@@ -178,6 +198,6 @@ Four PRs are **immediately standalone on `origin/master`** (`PR-1`, `PR-2`, `PR-
 - [x] Rebased cleanly on `ggml-org/llama.cpp` `origin/master` (`ebbaef190`) in isolated staging clone (`neon-bonsai-lab:~/workspace/upstream-pr-staging/llama.cpp`).
 - [x] Zero `BAKI` / `LLAMA_BAKI` / temporary debug env vars in any PR branch (only optional `GGML_CUDA_INKLING2_FUSE_DISABLE` debug toggle in PR-5b/PR-6 — can be stripped in 1 minute if reviewers prefer).
 - [x] All HIP / RDNA 4 / WMMA paths guarded under `#if defined(GGML_USE_HIP)`, `#if defined(AMD_WMMA_AVAILABLE)`, and/or `GGML_CUDA_CC_IS_RDNA4(cc)`.
-- [x] `0 B` register spill verified via `llvm-readelf --notes` (`gfx1201`) on all new/modified kernels across all PRs (`PR-1..PR-19`).
-- [x] `100%` `test-backend-ops` (`27,484/27,484` on `PR-1..PR-6`, plus full re-verification on `PR-7..PR-19`) & `test-chat` PASS + canonical `llama-bench` and live `rocprofv3` before/after measured on BAKI RX 9070.
+- [x] `0 B` register spill verified via `llvm-readelf --notes` (`gfx1201`) on all new/modified kernels across all PRs (`PR-1..PR-23`).
+- [x] `100%` `test-backend-ops` (`27,484/27,484` on `PR-1..PR-6`, plus full re-verification on `PR-7..PR-23`) & `test-chat` PASS + canonical `llama-bench` and live `rocprofv3` before/after measured on BAKI RX 9070.
 - [ ] **Awaiting explicit user sign-off** before pushing branches to a GitHub fork or opening public PRs against `ggml-org/llama.cpp`.
