@@ -1,0 +1,268 @@
+From 33f665bac4b74c317ab0f43b3f4b7c3c13069b8e Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Fri, 11 Dec 2026 05:36:58 -0500
+Subject: [PATCH 4/4] cuda: add bit-exact ncols==2 fast-path for RDNA4 MoE
+ IQ2/IQ3 mul_mat_q_few_wmma (0B spill, bit-exact)
+
+---
+ ggml/src/ggml-cuda/mmq-few.cu | 230 ++++++++++++++++++++++++++++++++++
+ 1 file changed, 230 insertions(+)
+
+diff --git a/ggml/src/ggml-cuda/mmq-few.cu b/ggml/src/ggml-cuda/mmq-few.cu
+index 795defdd5..dabad2b6d 100644
+--- a/ggml/src/ggml-cuda/mmq-few.cu
++++ b/ggml/src/ggml-cuda/mmq-few.cu
+@@ -1041,6 +1041,25 @@ static __device__ __forceinline__ mmq_few_wmma_y_col1 mmq_few_wmma_load_y_col1(c
+     return yf;
+ }
+ 
++struct mmq_few_wmma_y_col2 {
++    int qs[2][MMQ_FEW_WMMA_NE];
++    float d0, d1;
++};
++
++static __device__ __forceinline__ mmq_few_wmma_y_col2 mmq_few_wmma_load_y_col2(const int4 * y, const int s) {
++    const int m = threadIdx.x % 16;
++    const int h = threadIdx.x / 16;
++    mmq_few_wmma_y_col2 yf;
++    const int2 * y2 = (const int2 *) y;
++    const int2 q0 = y2[(s*MMQ_FEW_WMMA_NCOLS + m)*4 + 0 + h];
++    const int2 q1 = y2[(s*MMQ_FEW_WMMA_NCOLS + m)*4 + 2 + h];
++    yf.qs[0][0] = q0.x; yf.qs[0][1] = q0.y;
++    yf.qs[1][0] = q1.x; yf.qs[1][1] = q1.y;
++    yf.d0 = __int_as_float(y[8*MMQ_FEW_WMMA_NCOLS*2 + 4*s + 0].x);
++    yf.d1 = __int_as_float(y[8*MMQ_FEW_WMMA_NCOLS*2 + 4*s + 2].x);
++    return yf;
++}
++
+ template <mmq_q8_1_ds_layout ds_layout>
+ static __device__ __forceinline__ float mmq_few_wmma_get_d(const mmq_few_wmma_y & yf, const int v) {
+     if constexpr (ds_layout == MMQ_Q8_1_DS_LAYOUT_D4) {
+@@ -1716,6 +1735,197 @@ static __device__ __forceinline__ void mmq_few_wmma_vec_dot_iq_col1(const char *
+     }
+ }
+ 
++
++template <ggml_type type>
++static __device__ __forceinline__ void mmq_few_wmma_vec_dot_iq_col2(const char * x, const int4 * y, float & sum0, float & sum1) {
++    if constexpr (type == GGML_TYPE_IQ3_S) {
++        const block_iq3_s * bx = (const block_iq3_s *) x;
++        const float d = __half2float(bx->d);
++        float sd0 = 0.0f, sd1 = 0.0f;
++        const int h = threadIdx.x / 16;
++#pragma unroll
++        for (int s = 0; s < 8; ++s) {
++            const int qh = bx->qh[s];
++            auto decode_pair = [&](const int l) -> int2 {
++                const int q0 = bx->qs[8*s + 2*l + 0] | (((qh >> (2*l + 0)) & 1) << 8);
++                const int q1 = bx->qs[8*s + 2*l + 1] | (((qh >> (2*l + 1)) & 1) << 8);
++                const int g0 = iq3s_grid[q0];
++                const int g1 = iq3s_grid[q1];
++                const uint32_t sb = bx->signs[4*s + l];
++#if defined(GGML_USE_HIP)
++                return make_int2(ggml_cuda_iq_negate_nonzero_u8x4((uint32_t) g0, sb),
++                                 ggml_cuda_iq_negate_nonzero_u8x4((uint32_t) g1, sb >> 4));
++#else
++                const int m0 = __vcmpne4(((sb & 0x03) << 7) | ((sb & 0x0C) << 21), 0);
++                const int m1 = __vcmpne4(((sb & 0x30) << 3) | ((sb & 0xC0) << 17), 0);
++                return make_int2(__vsub4(g0 ^ m0, m0), __vsub4(g1 ^ m1, m1));
++#endif
++            };
++            const int2 p0 = decode_pair(h);
++            const int2 p1 = decode_pair(2 + h);
++            int b0[2] = { p0.x, p0.y };
++            int b1[2] = { p1.x, p1.y };
++            const int ls = 1 + 2*((bx->scales[s/2] >> (4*(s % 2))) & 0x0F);
++            const mmq_few_wmma_y_col2 yf = mmq_few_wmma_load_y_col2(y, s);
++            mmq_few_tile_c C;
++            mmq_few_wmma(C, yf.qs[0], b0);
++            mmq_few_wmma(C, yf.qs[1], b1);
++            sd0 += yf.d0 * float(C.x[0]*ls);
++            sd1 += yf.d1 * float(C.x[1]*ls);
++        }
++        sum0 += d * sd0;
++        sum1 += d * sd1;
++    } else if constexpr (type == GGML_TYPE_IQ3_XXS) {
++        const block_iq3_xxs * bx = (const block_iq3_xxs *) x;
++        const float d = 0.25f * __half2float(bx->d);
++        float sd0 = 0.0f, sd1 = 0.0f;
++        const int h = threadIdx.x / 16;
++#pragma unroll
++        for (int s = 0; s < 8; ++s) {
++            const uint32_t aux32 = get_int_b2(bx->qs, QK_K/16 + s);
++            auto decode_pair = [&](const int l) -> int2 {
++                const int g0 = iq3xxs_grid[bx->qs[8*s + 2*l + 0]];
++                const int g1 = iq3xxs_grid[bx->qs[8*s + 2*l + 1]];
++#if defined(GGML_USE_HIP)
++                const uint32_t signs8 = ggml_cuda_unpack_ksigns_u8(aux32 >> (7*l));
++                return make_int2(ggml_cuda_iq_negate_nonzero_u8x4((uint32_t) g0, signs8),
++                                 ggml_cuda_iq_negate_nonzero_u8x4((uint32_t) g1, signs8 >> 4));
++#else
++                const uint32_t signs = unpack_ksigns(aux32 >> (7*l));
++                const int m0 = __vcmpne4(signs & 0x08040201, 0);
++                const int m1 = __vcmpne4(signs & 0x80402010, 0);
++                return make_int2(__vsub4(g0 ^ m0, m0), __vsub4(g1 ^ m1, m1));
++#endif
++            };
++            const int2 p0 = decode_pair(h);
++            const int2 p1 = decode_pair(2 + h);
++            int b0[2] = { p0.x, p0.y };
++            int b1[2] = { p1.x, p1.y };
++            const int ls = 1 + 2*(int)(aux32 >> 28);
++            const mmq_few_wmma_y_col2 yf = mmq_few_wmma_load_y_col2(y, s);
++            mmq_few_tile_c C;
++            mmq_few_wmma(C, yf.qs[0], b0);
++            mmq_few_wmma(C, yf.qs[1], b1);
++            sd0 += yf.d0 * float(C.x[0]*ls);
++            sd1 += yf.d1 * float(C.x[1]*ls);
++        }
++        sum0 += d * sd0;
++        sum1 += d * sd1;
++    } else if constexpr (type == GGML_TYPE_IQ2_XXS) {
++        const block_iq2_xxs * bx = (const block_iq2_xxs *) x;
++        const float d = 0.125f * __half2float(bx->d);
++        float sd0 = 0.0f, sd1 = 0.0f;
++        const int h = threadIdx.x / 16;
++#pragma unroll
++        for (int s = 0; s < 8; ++s) {
++            const uint32_t q2    = get_int_b2(bx->qs, 2*s + 0);
++            const uint32_t aux32 = get_int_b2(bx->qs, 2*s + 1);
++            auto decode_pair = [&](const int l) -> int2 {
++                const uint2 gp = ((const uint2 *) iq2xxs_grid)[(q2 >> (8*l)) & 0xFF];
++#if defined(GGML_USE_HIP)
++                const uint32_t signs8 = ggml_cuda_unpack_ksigns_u8(aux32 >> (7*l));
++                return make_int2(ggml_cuda_iq_negate_nonzero_u8x4(gp.x, signs8),
++                                 ggml_cuda_iq_negate_nonzero_u8x4(gp.y, signs8 >> 4));
++#else
++                const uint32_t signs = unpack_ksigns(aux32 >> (7*l));
++                const int m0 = __vcmpne4(signs & 0x08040201, 0);
++                const int m1 = __vcmpne4(signs & 0x80402010, 0);
++                return make_int2(__vsub4(gp.x ^ m0, m0), __vsub4(gp.y ^ m1, m1));
++#endif
++            };
++            const int2 p0 = decode_pair(h);
++            const int2 p1 = decode_pair(2 + h);
++            int b0[2] = { p0.x, p0.y };
++            int b1[2] = { p1.x, p1.y };
++            const int ls = (int)((aux32 >> 27) | 1u);
++            const mmq_few_wmma_y_col2 yf = mmq_few_wmma_load_y_col2(y, s);
++            mmq_few_tile_c C;
++            mmq_few_wmma(C, yf.qs[0], b0);
++            mmq_few_wmma(C, yf.qs[1], b1);
++            sd0 += yf.d0 * float(C.x[0]*ls);
++            sd1 += yf.d1 * float(C.x[1]*ls);
++        }
++        sum0 += d * sd0;
++        sum1 += d * sd1;
++    } else if constexpr (type == GGML_TYPE_IQ2_XS) {
++        const block_iq2_xs * bx = (const block_iq2_xs *) x;
++        const float d = 0.125f * __half2float(bx->d);
++        float sd0 = 0.0f, sd1 = 0.0f;
++        const int h = threadIdx.x / 16;
++#pragma unroll
++        for (int s = 0; s < 8; ++s) {
++            auto decode_pair = [&](const int l) -> int2 {
++                const uint32_t q = bx->qs[4*s + l];
++                const uint2 gp = ((const uint2 *) iq2xs_grid)[q & 0x1FFu];
++#if defined(GGML_USE_HIP)
++                const uint32_t signs8 = ggml_cuda_unpack_ksigns_u8(q >> 9);
++                return make_int2(ggml_cuda_iq_negate_nonzero_u8x4(gp.x, signs8),
++                                 ggml_cuda_iq_negate_nonzero_u8x4(gp.y, signs8 >> 4));
++#else
++                const uint32_t signs = unpack_ksigns(q >> 9);
++                const int m0 = __vcmpne4(signs & 0x08040201, 0);
++                const int m1 = __vcmpne4(signs & 0x80402010, 0);
++                return make_int2(__vsub4(gp.x ^ m0, m0), __vsub4(gp.y ^ m1, m1));
++#endif
++            };
++            const int2 p0 = decode_pair(h);
++            const int2 p1 = decode_pair(2 + h);
++            int b0[2] = { p0.x, p0.y };
++            int b1[2] = { p1.x, p1.y };
++            const int sc  = bx->scales[s];
++            const int ls0 = 1 + 2*(sc & 0x0F);
++            const int ls1 = 1 + 2*(sc >> 4);
++            const mmq_few_wmma_y_col2 yf = mmq_few_wmma_load_y_col2(y, s);
++            mmq_few_tile_c C0;
++            mmq_few_tile_c C1;
++            mmq_few_wmma(C0, yf.qs[0], b0);
++            mmq_few_wmma(C1, yf.qs[1], b1);
++            sd0 += yf.d0 * float(C0.x[0]*ls0 + C1.x[0]*ls1);
++            sd1 += yf.d1 * float(C0.x[1]*ls0 + C1.x[1]*ls1);
++        }
++        sum0 += d * sd0;
++        sum1 += d * sd1;
++    } else if constexpr (type == GGML_TYPE_IQ2_S) {
++        const block_iq2_s * bx = (const block_iq2_s *) x;
++        const float d = 0.125f * __half2float(bx->d);
++        float sd0 = 0.0f, sd1 = 0.0f;
++        const int h = threadIdx.x / 16;
++#pragma unroll
++        for (int s = 0; s < 8; ++s) {
++            const uint32_t qh = bx->qh[s];
++            auto decode_pair = [&](const int l) -> int2 {
++                const uint32_t q = bx->qs[4*s + l] | (((qh >> (2*l)) & 3u) << 8);
++                const uint2 gp = ((const uint2 *) iq2s_grid)[q];
++                const uint32_t sb = bx->qs[QK_K/8 + 4*s + l];
++#if defined(GGML_USE_HIP)
++                return make_int2(ggml_cuda_iq_negate_nonzero_u8x4(gp.x, sb),
++                                 ggml_cuda_iq_negate_nonzero_u8x4(gp.y, sb >> 4));
++#else
++                const int m0 = __vcmpne4(((sb & 0x03) << 7) | ((sb & 0x0C) << 21), 0);
++                const int m1 = __vcmpne4(((sb & 0x30) << 3) | ((sb & 0xC0) << 17), 0);
++                return make_int2(__vsub4(gp.x ^ m0, m0), __vsub4(gp.y ^ m1, m1));
++#endif
++            };
++            const int2 p0 = decode_pair(h);
++            const int2 p1 = decode_pair(2 + h);
++            int b0[2] = { p0.x, p0.y };
++            int b1[2] = { p1.x, p1.y };
++            const int sc  = bx->scales[s];
++            const int ls0 = 1 + 2*(sc & 0x0F);
++            const int ls1 = 1 + 2*(sc >> 4);
++            const mmq_few_wmma_y_col2 yf = mmq_few_wmma_load_y_col2(y, s);
++            mmq_few_tile_c C0;
++            mmq_few_tile_c C1;
++            mmq_few_wmma(C0, yf.qs[0], b0);
++            mmq_few_wmma(C1, yf.qs[1], b1);
++            sd0 += yf.d0 * float(C0.x[0]*ls0 + C1.x[0]*ls1);
++            sd1 += yf.d1 * float(C0.x[1]*ls0 + C1.x[1]*ls1);
++        }
++        sum0 += d * sd0;
++        sum1 += d * sd1;
++    }
++}
++
+ #endif // defined(AMD_WMMA_AVAILABLE)
+ 
+ // The warps split K in units of 256 values (or split rows for short MUL_MAT_ID). half: at most 8 src1 columns.
+@@ -1784,6 +1994,26 @@ static __global__ void mul_mat_q_few_wmma(
+             }
+             return;
+         }
++        if (ncols == 2) {
++            float sum0 = 0.0f, sum1 = 0.0f;
++            for (int iu = 0; iu < nunits; ++iu) {
++                mmq_few_wmma_vec_dot_iq_col2<type>(xr + int64_t(iu)*unit_size, y + int64_t(iu)*MMQ_FEW_WMMA_Q8_1_INT4, sum0, sum1);
++            }
++            const int i = row0 + mmq_few_tile_c::get_j(0);
++            if (i < nrows_x) {
++                const int j0 = mmq_few_tile_c::get_i(0);
++                const int j1 = mmq_few_tile_c::get_i(1);
++                if (j0 < 2) {
++                    const int e0 = pair[2 + j0];
++                    dst[int64_t(e0 / ncols_dst)*stride_channel_dst + int64_t(e0 % ncols_dst)*stride_col_dst + i] = sum0;
++                }
++                if (j1 < 2) {
++                    const int e1 = pair[2 + j1];
++                    dst[int64_t(e1 / ncols_dst)*stride_channel_dst + int64_t(e1 % ncols_dst)*stride_col_dst + i] = sum1;
++                }
++            }
++            return;
++        }
+     }
+ 
+     float sum[8] = {0.0f};
+-- 
+2.43.0
+

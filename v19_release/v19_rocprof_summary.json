@@ -1,0 +1,2052 @@
+{
+  "hardware": "AMD Radeon RX 9070 (gfx1201, RDNA 4, 56 CUs, 16304 MiB VRAM)",
+  "rocm": "TheRock 10.3.0a20261126",
+  "v18_commit": "a92aedbf5fba5277a9a6131d750c92812eef5142",
+  "v19_commit": "33f665bac4b74c317ab0f43b3f4b7c3c13069b8e",
+  "v18_vs_v19_delta_summary": {
+    "d8k_D4_M5_target_verify": {
+      "v18_dispatches": 1538,
+      "v19_dispatches": 1442,
+      "dispatch_delta": -96,
+      "dispatch_delta_pct": -6.24,
+      "v18_wall_ms": 24.504,
+      "v19_wall_ms": 22.413,
+      "wall_delta_ms": -2.091,
+      "wall_delta_pct": -8.53,
+      "v18_gpu_busy_ms": 19.097,
+      "v19_gpu_busy_ms": 17.418,
+      "gpu_busy_delta_ms": -1.679,
+      "gpu_busy_delta_pct": -8.79,
+      "v18_host_gap_ms": 5.407,
+      "v19_host_gap_ms": 4.989,
+      "host_gap_delta_ms": -0.418,
+      "host_gap_delta_pct": -7.73,
+      "v18_mmq_few_wmma_ms": 9.2,
+      "v19_mmq_few_wmma_ms": 7.681,
+      "mmq_few_wmma_delta_ms": -1.519,
+      "mmq_few_wmma_delta_pct": -16.51,
+      "mmq_few_wmma_per_type_delta": [
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)14, true, false>",
+          "calls_per_pass": 119.0,
+          "v18_us": 1764.91,
+          "v19_us": 1612.3,
+          "delta_us": -152.61,
+          "delta_pct": -8.65
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)18, true, true>",
+          "calls_per_pass": 14.0,
+          "v18_us": 1639.31,
+          "v19_us": 1372.64,
+          "delta_us": -266.67,
+          "delta_pct": -16.27
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)13, true, false>",
+          "calls_per_pass": 45.0,
+          "v18_us": 1252.31,
+          "v19_us": 1104.12,
+          "delta_us": -148.19,
+          "delta_pct": -11.83
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)21, true, true>",
+          "calls_per_pass": 10.0,
+          "v18_us": 1239.16,
+          "v19_us": 1095.35,
+          "delta_us": -143.81,
+          "delta_pct": -11.61
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)22, true, true>",
+          "calls_per_pass": 7.0,
+          "v18_us": 1044.3,
+          "v19_us": 766.57,
+          "delta_us": -277.73,
+          "delta_pct": -26.59
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)16, true, true>",
+          "calls_per_pass": 8.0,
+          "v18_us": 1036.5,
+          "v19_us": 767.7,
+          "delta_us": -268.8,
+          "delta_pct": -25.93
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)17, true, true>",
+          "calls_per_pass": 6.0,
+          "v18_us": 786.81,
+          "v19_us": 582.23,
+          "delta_us": -204.58,
+          "delta_pct": -26.0
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)12, true, false>",
+          "calls_per_pass": 30.0,
+          "v18_us": 437.1,
+          "v19_us": 380.14,
+          "delta_us": -56.96,
+          "delta_pct": -13.03
+        }
+      ]
+    },
+    "d65k_D5_M6_target_verify": {
+      "v18_dispatches": 1532,
+      "v19_dispatches": 1436,
+      "dispatch_delta": -96,
+      "dispatch_delta_pct": -6.27,
+      "v18_wall_ms": 28.945,
+      "v19_wall_ms": 26.925,
+      "wall_delta_ms": -2.02,
+      "wall_delta_pct": -6.98,
+      "v18_gpu_busy_ms": 23.62,
+      "v19_gpu_busy_ms": 21.928,
+      "gpu_busy_delta_ms": -1.692,
+      "gpu_busy_delta_pct": -7.16,
+      "v18_host_gap_ms": 5.333,
+      "v19_host_gap_ms": 4.998,
+      "host_gap_delta_ms": -0.335,
+      "host_gap_delta_pct": -6.28,
+      "v18_mmq_few_wmma_ms": 9.684,
+      "v19_mmq_few_wmma_ms": 8.15,
+      "mmq_few_wmma_delta_ms": -1.534,
+      "mmq_few_wmma_delta_pct": -15.84,
+      "mmq_few_wmma_per_type_delta": [
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)14, true, false>",
+          "calls_per_pass": 119.0,
+          "v18_us": 1783.18,
+          "v19_us": 1626.91,
+          "delta_us": -156.27,
+          "delta_pct": -8.76
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)18, true, true>",
+          "calls_per_pass": 14.0,
+          "v18_us": 1756.72,
+          "v19_us": 1488.0,
+          "delta_us": -268.72,
+          "delta_pct": -15.3
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)21, true, true>",
+          "calls_per_pass": 10.0,
+          "v18_us": 1341.04,
+          "v19_us": 1199.79,
+          "delta_us": -141.25,
+          "delta_pct": -10.53
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)13, true, false>",
+          "calls_per_pass": 45.0,
+          "v18_us": 1260.43,
+          "v19_us": 1111.03,
+          "delta_us": -149.4,
+          "delta_pct": -11.85
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)16, true, true>",
+          "calls_per_pass": 8.0,
+          "v18_us": 1116.78,
+          "v19_us": 846.43,
+          "delta_us": -270.35,
+          "delta_pct": -24.21
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)22, true, true>",
+          "calls_per_pass": 7.0,
+          "v18_us": 1115.86,
+          "v19_us": 840.14,
+          "delta_us": -275.72,
+          "delta_pct": -24.71
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)17, true, true>",
+          "calls_per_pass": 6.0,
+          "v18_us": 869.74,
+          "v19_us": 653.88,
+          "delta_us": -215.86,
+          "delta_pct": -24.82
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)12, true, false>",
+          "calls_per_pass": 30.0,
+          "v18_us": 440.13,
+          "v19_us": 383.78,
+          "delta_us": -56.35,
+          "delta_pct": -12.8
+        }
+      ]
+    }
+  },
+  "v18_live_dspark_d8k_D4_M5_matched_parser": {
+    "total_trace_dispatches": 132782,
+    "max_trace_scratch_bytes": 124,
+    "target_verify": {
+      "passes_sampled": 45,
+      "dispatches_per_pass": 1538,
+      "median_wall_ms": 24.504,
+      "median_gpu_busy_ms": 19.097,
+      "median_host_gap_ms": 5.407,
+      "gpu_util_pct": 77.93,
+      "gap_p50_us": 3.44,
+      "gap_p90_us": 3.56,
+      "max_scratch_bytes": 0,
+      "top_kernels_by_time": [
+        {
+          "kernel": "void mul_mat_q_few_wmma<",
+          "calls_per_pass": 239.0,
+          "total_us_per_pass": 9200.4,
+          "mean_us_per_call": 38.5
+        },
+        {
+          "kernel": "void mul_mat_vec_q_moe<",
+          "calls_per_pass": 51.0,
+          "total_us_per_pass": 3491.61,
+          "mean_us_per_call": 68.46
+        },
+        {
+          "kernel": "void flash_attn_ext_f16<128, 128, 5, 3, false, false, false, (ggml_type)8, (ggml_type)2, true>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 1350.66,
+          "mean_us_per_call": 28.14
+        },
+        {
+          "kernel": "void mul_mat_vec_q<",
+          "calls_per_pass": 47.0,
+          "total_us_per_pass": 433.91,
+          "mean_us_per_call": 9.23
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 5, 0, (mmq_q8_1_ds_layout)0>",
+          "calls_per_pass": 36.0,
+          "total_us_per_pass": 433.5,
+          "mean_us_per_call": 12.04
+        },
+        {
+          "kernel": "void mul_mat_f<__hip_bfloat162, 32, 5, 6>",
+          "calls_per_pass": 64.0,
+          "total_us_per_pass": 415.18,
+          "mean_us_per_call": 6.49
+        },
+        {
+          "kernel": "void flash_attn_stream_k_fixup_uniform<128, 5, 3, true>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 312.85,
+          "mean_us_per_call": 6.52
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 5, -1, (mmq_q8_1_ds_layout)0>",
+          "calls_per_pass": 24.0,
+          "total_us_per_pass": 281.33,
+          "mean_us_per_call": 11.72
+        },
+        {
+          "kernel": "void short_conv_f32<false, false, false>",
+          "calls_per_pass": 88.0,
+          "total_us_per_pass": 268.32,
+          "mean_us_per_call": 3.05
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 5, 2, (mmq_q8_1_ds_layout)0>",
+          "calls_per_pass": 19.0,
+          "total_us_per_pass": 234.56,
+          "mean_us_per_call": 12.35
+        },
+        {
+          "kernel": "void mul_mat_vec_f<float, float, 5, 256, false, false, float>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 191.38,
+          "mean_us_per_call": 3.99
+        },
+        {
+          "kernel": "void depth_mix_f32<192, 4, false>",
+          "calls_per_pass": 34.0,
+          "total_us_per_pass": 191.02,
+          "mean_us_per_call": 5.62
+        },
+        {
+          "kernel": "void topk_moe_cuda<128, true>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 172.24,
+          "mean_us_per_call": 3.59
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 5, 0, (mmq_q8_1_ds_layout)1>",
+          "calls_per_pass": 13.0,
+          "total_us_per_pass": 159.04,
+          "mean_us_per_call": 12.23
+        },
+        {
+          "kernel": "void depth_mix_f32<192, 4, true>",
+          "calls_per_pass": 32.0,
+          "total_us_per_pass": 145.95,
+          "mean_us_per_call": 4.56
+        },
+        {
+          "kernel": "void mul_mat_vec_f<__hip_bfloat16, float, 5, 256, false, false, float>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 143.42,
+          "mean_us_per_call": 2.99
+        },
+        {
+          "kernel": "void short_conv_moe_f32<true, false, 5, 8>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 137.57,
+          "mean_us_per_call": 2.87
+        },
+        {
+          "kernel": "void situ_f32_vec4_q8_1_mmvq<false>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 132.26,
+          "mean_us_per_call": 2.76
+        },
+        {
+          "kernel": "void quantize_mmq_few_id_q8_1<float, (mmq_q8_1_ds_layout)0, true>",
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 129.06,
+          "mean_us_per_call": 2.87
+        },
+        {
+          "kernel": "void short_conv_depth_mix_f32<192, true>",
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 127.9,
+          "mean_us_per_call": 7.99
+        },
+        {
+          "kernel": "void mul_mat_k16_l2_clip_f32<8, true, false>",
+          "calls_per_pass": 40.0,
+          "total_us_per_pass": 113.51,
+          "mean_us_per_call": 2.84
+        },
+        {
+          "kernel": "void k_get_rows_float<float, float>",
+          "calls_per_pass": 49.0,
+          "total_us_per_pass": 87.34,
+          "mean_us_per_call": 1.78
+        },
+        {
+          "kernel": "void l2_clip_fwht128_set_rows_f32<(ggml_type)8, false, false>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 81.43,
+          "mean_us_per_call": 1.7
+        },
+        {
+          "kernel": "void rms_norm_fwht64_set_rows_f32<(ggml_type)2>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 78.39,
+          "mean_us_per_call": 1.63
+        },
+        {
+          "kernel": "void short_conv_depth_mix_f32<192, false>",
+          "calls_per_pass": 11.0,
+          "total_us_per_pass": 76.18,
+          "mean_us_per_call": 6.93
+        }
+      ],
+      "mmq_few_wmma_breakdown": [
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)14, true, false>",
+          "calls_per_pass": 119.0,
+          "total_us_per_pass": 1764.91,
+          "mean_us_per_call": 14.83
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)18, true, true>",
+          "calls_per_pass": 14.0,
+          "total_us_per_pass": 1639.31,
+          "mean_us_per_call": 117.09
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)13, true, false>",
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 1252.31,
+          "mean_us_per_call": 27.83
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)21, true, true>",
+          "calls_per_pass": 10.0,
+          "total_us_per_pass": 1239.16,
+          "mean_us_per_call": 123.92
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)22, true, true>",
+          "calls_per_pass": 7.0,
+          "total_us_per_pass": 1044.3,
+          "mean_us_per_call": 149.19
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)16, true, true>",
+          "calls_per_pass": 8.0,
+          "total_us_per_pass": 1036.5,
+          "mean_us_per_call": 129.56
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)17, true, true>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 786.81,
+          "mean_us_per_call": 131.13
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)12, true, false>",
+          "calls_per_pass": 30.0,
+          "total_us_per_pass": 437.1,
+          "mean_us_per_call": 14.57
+        }
+      ],
+      "v19_tracked_kernels": {
+        "void l2_clip_fwht128_f32<true, false>": {
+          "calls_per_pass": 40.0,
+          "total_us_per_pass": 62.31,
+          "mean_us_per_call": 1.56
+        },
+        "void l2_clip_fwht128_f32<true, true>": {
+          "calls_per_pass": 8.0,
+          "total_us_per_pass": 12.65,
+          "mean_us_per_call": 1.58
+        },
+        "void l2_clip_fwht128_set_rows_f32<(ggml_type)8, false, false>": {
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 81.43,
+          "mean_us_per_call": 1.7
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)12, true, false>": {
+          "calls_per_pass": 30.0,
+          "total_us_per_pass": 437.1,
+          "mean_us_per_call": 14.57
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)13, true, false>": {
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 1252.31,
+          "mean_us_per_call": 27.83
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)14, true, false>": {
+          "calls_per_pass": 119.0,
+          "total_us_per_pass": 1764.91,
+          "mean_us_per_call": 14.83
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)16, true, true>": {
+          "calls_per_pass": 8.0,
+          "total_us_per_pass": 1036.5,
+          "mean_us_per_call": 129.56
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)17, true, true>": {
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 786.81,
+          "mean_us_per_call": 131.13
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)18, true, true>": {
+          "calls_per_pass": 14.0,
+          "total_us_per_pass": 1639.31,
+          "mean_us_per_call": 117.09
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)21, true, true>": {
+          "calls_per_pass": 10.0,
+          "total_us_per_pass": 1239.16,
+          "mean_us_per_call": 123.92
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)22, true, true>": {
+          "calls_per_pass": 7.0,
+          "total_us_per_pass": 1044.3,
+          "mean_us_per_call": 149.19
+        },
+        "void mul_mat_vec_q_moe<(ggml_type)19, 4, false>": {
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 239.8,
+          "mean_us_per_call": 79.93
+        },
+        "void mul_mat_vec_q_moe<(ggml_type)20, 8, false>": {
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 3038.3,
+          "mean_us_per_call": 67.52
+        },
+        "void mul_mat_vec_q_moe<(ggml_type)42, 4, false>": {
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 213.51,
+          "mean_us_per_call": 71.17
+        },
+        "void rms_norm_fwht64_set_rows_f32<(ggml_type)2>": {
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 78.39,
+          "mean_us_per_call": 1.63
+        }
+      }
+    },
+    "dspark_draft": {
+      "passes_sampled": 51,
+      "dispatches_per_pass": 159,
+      "median_wall_ms": 2.288,
+      "median_gpu_busy_ms": 1.751,
+      "median_host_gap_ms": 0.536,
+      "gpu_util_pct": 76.55,
+      "gap_p50_us": 3.36,
+      "gap_p90_us": 3.48,
+      "max_scratch_bytes": 0,
+      "top_kernels_by_time": [
+        {
+          "kernel": "void mul_mat_vec_q<",
+          "calls_per_pass": 29.0,
+          "total_us_per_pass": 814.74,
+          "mean_us_per_call": 28.09
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 586.06,
+          "mean_us_per_call": 586.06
+        },
+        {
+          "kernel": "void flash_attn_ext_f16<128, 128, 5, 3, false, false, false, (ggml_type)8, (ggml_type)2, false>",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 73.95,
+          "mean_us_per_call": 24.65
+        },
+        {
+          "kernel": "void argmax_f32_stage1<256>",
+          "calls_per_pass": 7.0,
+          "total_us_per_pass": 30.51,
+          "mean_us_per_call": 4.36
+        },
+        {
+          "kernel": "void concat_cont<unsigned int, 1>",
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 26.2,
+          "mean_us_per_call": 6.55
+        },
+        {
+          "kernel": "void flash_attn_stream_k_fixup_uniform<128, 5, 3, true>",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 23.39,
+          "mean_us_per_call": 7.8
+        },
+        {
+          "kernel": "void quantize_q8_1<float>",
+          "calls_per_pass": 14.0,
+          "total_us_per_pass": 18.05,
+          "mean_us_per_call": 1.29
+        },
+        {
+          "kernel": "pad_f32",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 15.0,
+          "mean_us_per_call": 15.0
+        },
+        {
+          "kernel": "void concat_cont<unsigned int, 0>",
+          "calls_per_pass": 12.0,
+          "total_us_per_pass": 14.73,
+          "mean_us_per_call": 1.23
+        },
+        {
+          "kernel": "void rms_norm_mul_rope_f32<64, false, float, true>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 14.73,
+          "mean_us_per_call": 2.45
+        },
+        {
+          "kernel": "void k_bin_bcast<&(op_add(float, float)), float, float, float, float const*>",
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 14.06,
+          "mean_us_per_call": 3.52
+        },
+        {
+          "kernel": "_ZL16k_set_rows_quantIfl10block_q4_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q4_0_blockS2_PS0_EEEvPKT_PKT0_S4_llllllllllllll15HIP_vector_typeIjLj3EESF_SF_SF_SF_",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 11.01,
+          "mean_us_per_call": 3.67
+        },
+        {
+          "kernel": "void rms_norm_mul_q8_1_f32<1024, 2, (mmq_q8_1_ds_layout)0, true>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 10.58,
+          "mean_us_per_call": 1.76
+        },
+        {
+          "kernel": "void argmax_f32_stage2<64>",
+          "calls_per_pass": 7.0,
+          "total_us_per_pass": 10.04,
+          "mean_us_per_call": 1.43
+        },
+        {
+          "kernel": "softcap_f32",
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 9.65,
+          "mean_us_per_call": 2.41
+        },
+        {
+          "kernel": "void k_bin_bcast_f32_vec4<&(op_add(float, float)), false, true>",
+          "calls_per_pass": 9.0,
+          "total_us_per_pass": 9.64,
+          "mean_us_per_call": 1.07
+        },
+        {
+          "kernel": "void unary_op_kernel<&(op_tanh(float)), float>",
+          "calls_per_pass": 7.0,
+          "total_us_per_pass": 7.84,
+          "mean_us_per_call": 1.12
+        },
+        {
+          "kernel": "void fwht_cuda<128, float>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 6.76,
+          "mean_us_per_call": 1.13
+        },
+        {
+          "kernel": "void k_get_rows<32, 1, &(dequantize_q8_0(void const*, long, int, HIP_vector_type<float, 2u>&)), float>",
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 6.53,
+          "mean_us_per_call": 1.63
+        },
+        {
+          "kernel": "__amd_rocclr_copyBufferRectUnaligned",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 5.95,
+          "mean_us_per_call": 5.95
+        },
+        {
+          "kernel": "void unary_gated_op_kernel<&(op_silu(float)), float>",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 5.41,
+          "mean_us_per_call": 1.8
+        },
+        {
+          "kernel": "_ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q8_0_blockS2_PS0_EEEvPKT_PKT0_S4_llllllllllllll15HIP_vector_typeIjLj3EESF_SF_SF_SF_",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 5.18,
+          "mean_us_per_call": 1.73
+        },
+        {
+          "kernel": "__amd_rocclr_copyBuffer",
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 4.92,
+          "mean_us_per_call": 1.23
+        },
+        {
+          "kernel": "void rms_norm_f32<float, 1024, 1, true, true, false, false, float>",
+          "calls_per_pass": 2.0,
+          "total_us_per_pass": 4.02,
+          "mean_us_per_call": 2.01
+        },
+        {
+          "kernel": "void k_bin_bcast_f32_vec4<&(op_sub(float, float)), false, true>",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 3.7,
+          "mean_us_per_call": 1.23
+        }
+      ],
+      "mmq_few_wmma_breakdown": [
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)13, true, false>",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 586.06,
+          "mean_us_per_call": 586.06
+        }
+      ],
+      "v19_tracked_kernels": {
+        "void mul_mat_q_few_wmma<(ggml_type)13, true, false>": {
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 586.06,
+          "mean_us_per_call": 586.06
+        }
+      }
+    }
+  },
+  "v18_live_dspark_d65k_D5_M6_matched_parser": {
+    "total_trace_dispatches": 314821,
+    "max_trace_scratch_bytes": 124,
+    "target_verify": {
+      "passes_sampled": 48,
+      "dispatches_per_pass": 1532,
+      "median_wall_ms": 28.945,
+      "median_gpu_busy_ms": 23.62,
+      "median_host_gap_ms": 5.333,
+      "gpu_util_pct": 81.6,
+      "gap_p50_us": 3.44,
+      "gap_p90_us": 3.56,
+      "max_scratch_bytes": 0,
+      "top_kernels_by_time": [
+        {
+          "kernel": "void mul_mat_q_few_wmma<",
+          "calls_per_pass": 239.0,
+          "total_us_per_pass": 9683.87,
+          "mean_us_per_call": 40.52
+        },
+        {
+          "kernel": "void flash_attn_ext_f16<128, 128, 8, 4, false, false, false, (ggml_type)8, (ggml_type)2, true>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 4773.8,
+          "mean_us_per_call": 99.45
+        },
+        {
+          "kernel": "void mul_mat_vec_q_moe<",
+          "calls_per_pass": 51.0,
+          "total_us_per_pass": 4038.26,
+          "mean_us_per_call": 79.18
+        },
+        {
+          "kernel": "void mul_mat_vec_q<",
+          "calls_per_pass": 47.0,
+          "total_us_per_pass": 471.71,
+          "mean_us_per_call": 10.04
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 6, 0, (mmq_q8_1_ds_layout)0>",
+          "calls_per_pass": 36.0,
+          "total_us_per_pass": 463.35,
+          "mean_us_per_call": 12.87
+        },
+        {
+          "kernel": "void mul_mat_f<__hip_bfloat162, 32, 6, 6>",
+          "calls_per_pass": 64.0,
+          "total_us_per_pass": 415.25,
+          "mean_us_per_call": 6.49
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 6, -1, (mmq_q8_1_ds_layout)0>",
+          "calls_per_pass": 24.0,
+          "total_us_per_pass": 303.03,
+          "mean_us_per_call": 12.63
+        },
+        {
+          "kernel": "void short_conv_f32<false, false, false>",
+          "calls_per_pass": 88.0,
+          "total_us_per_pass": 298.61,
+          "mean_us_per_call": 3.39
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 6, 2, (mmq_q8_1_ds_layout)0>",
+          "calls_per_pass": 19.0,
+          "total_us_per_pass": 249.55,
+          "mean_us_per_call": 13.13
+        },
+        {
+          "kernel": "void flash_attn_stream_k_fixup_uniform<128, 8, 4, true>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 217.71,
+          "mean_us_per_call": 4.54
+        },
+        {
+          "kernel": "void mul_mat_vec_f<float, float, 6, 256, false, false, float>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 194.74,
+          "mean_us_per_call": 4.06
+        },
+        {
+          "kernel": "void depth_mix_f32<192, 4, false>",
+          "calls_per_pass": 34.0,
+          "total_us_per_pass": 192.84,
+          "mean_us_per_call": 5.67
+        },
+        {
+          "kernel": "void topk_moe_cuda<128, true>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 171.94,
+          "mean_us_per_call": 3.58
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 6, 0, (mmq_q8_1_ds_layout)1>",
+          "calls_per_pass": 13.0,
+          "total_us_per_pass": 168.79,
+          "mean_us_per_call": 12.98
+        },
+        {
+          "kernel": "void depth_mix_f32<192, 4, true>",
+          "calls_per_pass": 32.0,
+          "total_us_per_pass": 146.71,
+          "mean_us_per_call": 4.58
+        },
+        {
+          "kernel": "void mul_mat_vec_f<__hip_bfloat16, float, 6, 256, false, false, float>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 145.12,
+          "mean_us_per_call": 3.02
+        },
+        {
+          "kernel": "void situ_f32_vec4_q8_1_mmvq<false>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 144.11,
+          "mean_us_per_call": 3.0
+        },
+        {
+          "kernel": "void quantize_mmq_few_id_q8_1<float, (mmq_q8_1_ds_layout)0, true>",
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 135.28,
+          "mean_us_per_call": 3.01
+        },
+        {
+          "kernel": "void short_conv_moe_f32<true, false, 6, 8>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 134.83,
+          "mean_us_per_call": 2.81
+        },
+        {
+          "kernel": "void short_conv_depth_mix_f32<192, true>",
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 128.4,
+          "mean_us_per_call": 8.03
+        },
+        {
+          "kernel": "void mul_mat_k16_l2_clip_f32<8, true, false>",
+          "calls_per_pass": 40.0,
+          "total_us_per_pass": 120.28,
+          "mean_us_per_call": 3.01
+        },
+        {
+          "kernel": "void k_get_rows_float<float, float>",
+          "calls_per_pass": 49.0,
+          "total_us_per_pass": 86.82,
+          "mean_us_per_call": 1.77
+        },
+        {
+          "kernel": "void l2_clip_fwht128_set_rows_f32<(ggml_type)8, false, false>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 80.45,
+          "mean_us_per_call": 1.68
+        },
+        {
+          "kernel": "void short_conv_f32<true, false, false>",
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 78.58,
+          "mean_us_per_call": 4.91
+        },
+        {
+          "kernel": "void short_conv_depth_mix_f32<192, false>",
+          "calls_per_pass": 11.0,
+          "total_us_per_pass": 77.93,
+          "mean_us_per_call": 7.08
+        }
+      ],
+      "mmq_few_wmma_breakdown": [
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)14, true, false>",
+          "calls_per_pass": 119.0,
+          "total_us_per_pass": 1783.18,
+          "mean_us_per_call": 14.98
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)18, true, true>",
+          "calls_per_pass": 14.0,
+          "total_us_per_pass": 1756.72,
+          "mean_us_per_call": 125.48
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)21, true, true>",
+          "calls_per_pass": 10.0,
+          "total_us_per_pass": 1341.04,
+          "mean_us_per_call": 134.1
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)13, true, false>",
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 1260.43,
+          "mean_us_per_call": 28.01
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)16, true, true>",
+          "calls_per_pass": 8.0,
+          "total_us_per_pass": 1116.78,
+          "mean_us_per_call": 139.6
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)22, true, true>",
+          "calls_per_pass": 7.0,
+          "total_us_per_pass": 1115.86,
+          "mean_us_per_call": 159.41
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)17, true, true>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 869.74,
+          "mean_us_per_call": 144.96
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)12, true, false>",
+          "calls_per_pass": 30.0,
+          "total_us_per_pass": 440.13,
+          "mean_us_per_call": 14.67
+        }
+      ],
+      "v19_tracked_kernels": {
+        "void l2_clip_fwht128_f32<true, false>": {
+          "calls_per_pass": 40.0,
+          "total_us_per_pass": 62.24,
+          "mean_us_per_call": 1.56
+        },
+        "void l2_clip_fwht128_f32<true, true>": {
+          "calls_per_pass": 8.0,
+          "total_us_per_pass": 12.78,
+          "mean_us_per_call": 1.6
+        },
+        "void l2_clip_fwht128_set_rows_f32<(ggml_type)8, false, false>": {
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 80.45,
+          "mean_us_per_call": 1.68
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)12, true, false>": {
+          "calls_per_pass": 30.0,
+          "total_us_per_pass": 440.13,
+          "mean_us_per_call": 14.67
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)13, true, false>": {
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 1260.43,
+          "mean_us_per_call": 28.01
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)14, true, false>": {
+          "calls_per_pass": 119.0,
+          "total_us_per_pass": 1783.18,
+          "mean_us_per_call": 14.98
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)16, true, true>": {
+          "calls_per_pass": 8.0,
+          "total_us_per_pass": 1116.78,
+          "mean_us_per_call": 139.6
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)17, true, true>": {
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 869.74,
+          "mean_us_per_call": 144.96
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)18, true, true>": {
+          "calls_per_pass": 14.0,
+          "total_us_per_pass": 1756.72,
+          "mean_us_per_call": 125.48
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)21, true, true>": {
+          "calls_per_pass": 10.0,
+          "total_us_per_pass": 1341.04,
+          "mean_us_per_call": 134.1
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)22, true, true>": {
+          "calls_per_pass": 7.0,
+          "total_us_per_pass": 1115.86,
+          "mean_us_per_call": 159.41
+        },
+        "void mul_mat_vec_q_moe<(ggml_type)19, 4, false>": {
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 281.14,
+          "mean_us_per_call": 93.71
+        },
+        "void mul_mat_vec_q_moe<(ggml_type)20, 8, false>": {
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 3500.85,
+          "mean_us_per_call": 77.8
+        },
+        "void mul_mat_vec_q_moe<(ggml_type)42, 4, false>": {
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 256.26,
+          "mean_us_per_call": 85.42
+        },
+        "void rms_norm_fwht64_set_rows_f32<(ggml_type)2>": {
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 77.63,
+          "mean_us_per_call": 1.62
+        }
+      }
+    },
+    "dspark_draft": {
+      "passes_sampled": 35,
+      "dispatches_per_pass": 181,
+      "median_wall_ms": 2.75,
+      "median_gpu_busy_ms": 2.142,
+      "median_host_gap_ms": 0.608,
+      "gpu_util_pct": 77.89,
+      "gap_p50_us": 3.36,
+      "gap_p90_us": 3.48,
+      "max_scratch_bytes": 0,
+      "top_kernels_by_time": [
+        {
+          "kernel": "void mul_mat_vec_q<",
+          "calls_per_pass": 31.0,
+          "total_us_per_pass": 890.88,
+          "mean_us_per_call": 28.74
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 586.96,
+          "mean_us_per_call": 586.96
+        },
+        {
+          "kernel": "void flash_attn_ext_f16<128, 128, 8, 4, false, false, false, (ggml_type)8, (ggml_type)2, false>",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 339.22,
+          "mean_us_per_call": 113.07
+        },
+        {
+          "kernel": "void argmax_f32_stage1<256>",
+          "calls_per_pass": 9.0,
+          "total_us_per_pass": 41.14,
+          "mean_us_per_call": 4.57
+        },
+        {
+          "kernel": "void concat_cont<unsigned int, 1>",
+          "calls_per_pass": 5.0,
+          "total_us_per_pass": 39.4,
+          "mean_us_per_call": 7.88
+        },
+        {
+          "kernel": "void quantize_q8_1<float>",
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 21.12,
+          "mean_us_per_call": 1.32
+        },
+        {
+          "kernel": "void concat_cont<unsigned int, 0>",
+          "calls_per_pass": 15.0,
+          "total_us_per_pass": 18.32,
+          "mean_us_per_call": 1.22
+        },
+        {
+          "kernel": "void k_bin_bcast<&(op_add(float, float)), float, float, float, float const*>",
+          "calls_per_pass": 5.0,
+          "total_us_per_pass": 17.86,
+          "mean_us_per_call": 3.57
+        },
+        {
+          "kernel": "pad_f32",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 17.66,
+          "mean_us_per_call": 17.66
+        },
+        {
+          "kernel": "void flash_attn_stream_k_fixup_uniform<128, 8, 4, true>",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 16.72,
+          "mean_us_per_call": 5.57
+        },
+        {
+          "kernel": "void rms_norm_mul_rope_f32<64, false, float, true>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 14.74,
+          "mean_us_per_call": 2.46
+        },
+        {
+          "kernel": "void argmax_f32_stage2<64>",
+          "calls_per_pass": 9.0,
+          "total_us_per_pass": 12.98,
+          "mean_us_per_call": 1.44
+        },
+        {
+          "kernel": "softcap_f32",
+          "calls_per_pass": 5.0,
+          "total_us_per_pass": 11.99,
+          "mean_us_per_call": 2.4
+        },
+        {
+          "kernel": "void k_bin_bcast_f32_vec4<&(op_add(float, float)), false, true>",
+          "calls_per_pass": 10.0,
+          "total_us_per_pass": 11.47,
+          "mean_us_per_call": 1.15
+        },
+        {
+          "kernel": "_ZL16k_set_rows_quantIfl10block_q4_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q4_0_blockS2_PS0_EEEvPKT_PKT0_S4_llllllllllllll15HIP_vector_typeIjLj3EESF_SF_SF_SF_",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 11.19,
+          "mean_us_per_call": 3.73
+        },
+        {
+          "kernel": "void rms_norm_mul_q8_1_f32<1024, 2, (mmq_q8_1_ds_layout)0, true>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 10.64,
+          "mean_us_per_call": 1.77
+        },
+        {
+          "kernel": "void unary_op_kernel<&(op_tanh(float)), float>",
+          "calls_per_pass": 9.0,
+          "total_us_per_pass": 10.21,
+          "mean_us_per_call": 1.13
+        },
+        {
+          "kernel": "void k_get_rows<32, 1, &(dequantize_q8_0(void const*, long, int, HIP_vector_type<float, 2u>&)), float>",
+          "calls_per_pass": 5.0,
+          "total_us_per_pass": 7.93,
+          "mean_us_per_call": 1.59
+        },
+        {
+          "kernel": "__amd_rocclr_copyBufferRectUnaligned",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 7.62,
+          "mean_us_per_call": 7.62
+        },
+        {
+          "kernel": "void fwht_cuda<128, float>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 6.6,
+          "mean_us_per_call": 1.1
+        },
+        {
+          "kernel": "__amd_rocclr_copyBuffer",
+          "calls_per_pass": 5.0,
+          "total_us_per_pass": 6.03,
+          "mean_us_per_call": 1.21
+        },
+        {
+          "kernel": "void unary_gated_op_kernel<&(op_silu(float)), float>",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 5.67,
+          "mean_us_per_call": 1.89
+        },
+        {
+          "kernel": "_ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q8_0_blockS2_PS0_EEEvPKT_PKT0_S4_llllllllllllll15HIP_vector_typeIjLj3EESF_SF_SF_SF_",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 5.17,
+          "mean_us_per_call": 1.72
+        },
+        {
+          "kernel": "void k_bin_bcast_f32_vec4<&(op_sub(float, float)), false, true>",
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 4.84,
+          "mean_us_per_call": 1.21
+        },
+        {
+          "kernel": "void k_bin_bcast_f32_vec4<&(op_mul(float, float)), false, true>",
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 4.68,
+          "mean_us_per_call": 1.17
+        }
+      ],
+      "mmq_few_wmma_breakdown": [
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)13, true, false>",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 586.96,
+          "mean_us_per_call": 586.96
+        }
+      ],
+      "v19_tracked_kernels": {
+        "void mul_mat_q_few_wmma<(ggml_type)13, true, false>": {
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 586.96,
+          "mean_us_per_call": 586.96
+        }
+      }
+    }
+  },
+  "v19_live_dspark_d8k_D4_M5": {
+    "total_trace_dispatches": 126254,
+    "max_trace_scratch_bytes": 124,
+    "target_verify": {
+      "passes_sampled": 48,
+      "dispatches_per_pass": 1442,
+      "median_wall_ms": 22.413,
+      "median_gpu_busy_ms": 17.418,
+      "median_host_gap_ms": 4.989,
+      "gpu_util_pct": 77.71,
+      "gap_p50_us": 3.36,
+      "gap_p90_us": 3.48,
+      "max_scratch_bytes": 0,
+      "top_kernels_by_time": [
+        {
+          "kernel": "void mul_mat_q_few_wmma<",
+          "calls_per_pass": 239.0,
+          "total_us_per_pass": 7681.06,
+          "mean_us_per_call": 32.14
+        },
+        {
+          "kernel": "void mul_mat_vec_q_moe<",
+          "calls_per_pass": 51.0,
+          "total_us_per_pass": 3495.72,
+          "mean_us_per_call": 68.54
+        },
+        {
+          "kernel": "void flash_attn_ext_f16<128, 128, 5, 3, false, false, false, (ggml_type)8, (ggml_type)2, true>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 1347.45,
+          "mean_us_per_call": 28.07
+        },
+        {
+          "kernel": "void mul_mat_vec_q<",
+          "calls_per_pass": 47.0,
+          "total_us_per_pass": 434.97,
+          "mean_us_per_call": 9.25
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 5, 0, (mmq_q8_1_ds_layout)0>",
+          "calls_per_pass": 36.0,
+          "total_us_per_pass": 433.39,
+          "mean_us_per_call": 12.04
+        },
+        {
+          "kernel": "void mul_mat_f<__hip_bfloat162, 32, 5, 6>",
+          "calls_per_pass": 64.0,
+          "total_us_per_pass": 413.97,
+          "mean_us_per_call": 6.47
+        },
+        {
+          "kernel": "void flash_attn_stream_k_fixup_uniform<128, 5, 3, true>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 311.08,
+          "mean_us_per_call": 6.48
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 5, -1, (mmq_q8_1_ds_layout)0>",
+          "calls_per_pass": 24.0,
+          "total_us_per_pass": 281.12,
+          "mean_us_per_call": 11.71
+        },
+        {
+          "kernel": "void short_conv_f32<false, false, false>",
+          "calls_per_pass": 88.0,
+          "total_us_per_pass": 267.67,
+          "mean_us_per_call": 3.04
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 5, 2, (mmq_q8_1_ds_layout)0>",
+          "calls_per_pass": 19.0,
+          "total_us_per_pass": 234.34,
+          "mean_us_per_call": 12.33
+        },
+        {
+          "kernel": "void mul_mat_vec_f<float, float, 5, 256, false, false, float>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 191.62,
+          "mean_us_per_call": 3.99
+        },
+        {
+          "kernel": "void depth_mix_f32<192, 4, false>",
+          "calls_per_pass": 34.0,
+          "total_us_per_pass": 189.88,
+          "mean_us_per_call": 5.58
+        },
+        {
+          "kernel": "void topk_moe_cuda<128, true>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 172.26,
+          "mean_us_per_call": 3.59
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 5, 0, (mmq_q8_1_ds_layout)1>",
+          "calls_per_pass": 13.0,
+          "total_us_per_pass": 158.26,
+          "mean_us_per_call": 12.17
+        },
+        {
+          "kernel": "void depth_mix_f32<192, 4, true>",
+          "calls_per_pass": 32.0,
+          "total_us_per_pass": 145.55,
+          "mean_us_per_call": 4.55
+        },
+        {
+          "kernel": "void mul_mat_vec_f<__hip_bfloat16, float, 5, 256, false, false, float>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 143.11,
+          "mean_us_per_call": 2.98
+        },
+        {
+          "kernel": "void short_conv_moe_f32<true, false, 5, 8>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 137.26,
+          "mean_us_per_call": 2.86
+        },
+        {
+          "kernel": "void situ_f32_vec4_q8_1_mmvq<false>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 132.42,
+          "mean_us_per_call": 2.76
+        },
+        {
+          "kernel": "void quantize_mmq_few_id_q8_1<float, (mmq_q8_1_ds_layout)0, true>",
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 128.63,
+          "mean_us_per_call": 2.86
+        },
+        {
+          "kernel": "void short_conv_depth_mix_f32<192, true>",
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 127.69,
+          "mean_us_per_call": 7.98
+        },
+        {
+          "kernel": "void mul_mat_k16_l2_clip_f32<8, true, false>",
+          "calls_per_pass": 40.0,
+          "total_us_per_pass": 113.89,
+          "mean_us_per_call": 2.85
+        },
+        {
+          "kernel": "void qkv_fwht_set_rows_f32<",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 90.34,
+          "mean_us_per_call": 1.88
+        },
+        {
+          "kernel": "void k_get_rows_float<float, float>",
+          "calls_per_pass": 49.0,
+          "total_us_per_pass": 86.73,
+          "mean_us_per_call": 1.77
+        },
+        {
+          "kernel": "void short_conv_depth_mix_f32<192, false>",
+          "calls_per_pass": 11.0,
+          "total_us_per_pass": 76.01,
+          "mean_us_per_call": 6.91
+        },
+        {
+          "kernel": "void short_conv_f32<true, false, false>",
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 69.61,
+          "mean_us_per_call": 4.35
+        }
+      ],
+      "mmq_few_wmma_breakdown": [
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)14, true, false>",
+          "calls_per_pass": 119.0,
+          "total_us_per_pass": 1612.3,
+          "mean_us_per_call": 13.55
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)18, true, true>",
+          "calls_per_pass": 14.0,
+          "total_us_per_pass": 1372.64,
+          "mean_us_per_call": 98.05
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)13, true, false>",
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 1104.12,
+          "mean_us_per_call": 24.54
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)21, true, true>",
+          "calls_per_pass": 10.0,
+          "total_us_per_pass": 1095.35,
+          "mean_us_per_call": 109.54
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)16, true, true>",
+          "calls_per_pass": 8.0,
+          "total_us_per_pass": 767.7,
+          "mean_us_per_call": 95.96
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)22, true, true>",
+          "calls_per_pass": 7.0,
+          "total_us_per_pass": 766.57,
+          "mean_us_per_call": 109.51
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)17, true, true>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 582.23,
+          "mean_us_per_call": 97.04
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)12, true, false>",
+          "calls_per_pass": 30.0,
+          "total_us_per_pass": 380.14,
+          "mean_us_per_call": 12.67
+        }
+      ],
+      "v19_tracked_kernels": {
+        "void mul_mat_q_few_wmma<(ggml_type)12, true, false>": {
+          "calls_per_pass": 30.0,
+          "total_us_per_pass": 380.14,
+          "mean_us_per_call": 12.67
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)13, true, false>": {
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 1104.12,
+          "mean_us_per_call": 24.54
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)14, true, false>": {
+          "calls_per_pass": 119.0,
+          "total_us_per_pass": 1612.3,
+          "mean_us_per_call": 13.55
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)16, true, true>": {
+          "calls_per_pass": 8.0,
+          "total_us_per_pass": 767.7,
+          "mean_us_per_call": 95.96
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)17, true, true>": {
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 582.23,
+          "mean_us_per_call": 97.04
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)18, true, true>": {
+          "calls_per_pass": 14.0,
+          "total_us_per_pass": 1372.64,
+          "mean_us_per_call": 98.05
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)21, true, true>": {
+          "calls_per_pass": 10.0,
+          "total_us_per_pass": 1095.35,
+          "mean_us_per_call": 109.54
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)22, true, true>": {
+          "calls_per_pass": 7.0,
+          "total_us_per_pass": 766.57,
+          "mean_us_per_call": 109.51
+        },
+        "void mul_mat_vec_q_moe<(ggml_type)19, 4, false>": {
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 240.22,
+          "mean_us_per_call": 80.07
+        },
+        "void mul_mat_vec_q_moe<(ggml_type)20, 8, false>": {
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 3042.34,
+          "mean_us_per_call": 67.61
+        },
+        "void mul_mat_vec_q_moe<(ggml_type)42, 4, false>": {
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 213.16,
+          "mean_us_per_call": 71.05
+        },
+        "void qkv_fwht_set_rows_f32<(ggml_type)8, (ggml_type)2, true, false>": {
+          "calls_per_pass": 40.0,
+          "total_us_per_pass": 75.3,
+          "mean_us_per_call": 1.88
+        },
+        "void qkv_fwht_set_rows_f32<(ggml_type)8, (ggml_type)2, true, true>": {
+          "calls_per_pass": 8.0,
+          "total_us_per_pass": 15.04,
+          "mean_us_per_call": 1.88
+        }
+      }
+    },
+    "dspark_draft": {
+      "passes_sampled": 38,
+      "dispatches_per_pass": 159,
+      "median_wall_ms": 2.218,
+      "median_gpu_busy_ms": 1.692,
+      "median_host_gap_ms": 0.525,
+      "gpu_util_pct": 76.25,
+      "gap_p50_us": 3.32,
+      "gap_p90_us": 3.44,
+      "max_scratch_bytes": 0,
+      "top_kernels_by_time": [
+        {
+          "kernel": "void mul_mat_vec_q<",
+          "calls_per_pass": 29.0,
+          "total_us_per_pass": 811.23,
+          "mean_us_per_call": 27.97
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 531.67,
+          "mean_us_per_call": 531.67
+        },
+        {
+          "kernel": "void flash_attn_ext_f16<128, 128, 5, 3, false, false, false, (ggml_type)8, (ggml_type)2, false>",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 73.98,
+          "mean_us_per_call": 24.66
+        },
+        {
+          "kernel": "void argmax_f32_stage1<256>",
+          "calls_per_pass": 7.0,
+          "total_us_per_pass": 30.32,
+          "mean_us_per_call": 4.33
+        },
+        {
+          "kernel": "void concat_cont<unsigned int, 1>",
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 26.11,
+          "mean_us_per_call": 6.53
+        },
+        {
+          "kernel": "void flash_attn_stream_k_fixup_uniform<128, 5, 3, true>",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 23.42,
+          "mean_us_per_call": 7.81
+        },
+        {
+          "kernel": "void quantize_q8_1<float>",
+          "calls_per_pass": 14.0,
+          "total_us_per_pass": 18.19,
+          "mean_us_per_call": 1.3
+        },
+        {
+          "kernel": "pad_f32",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 14.93,
+          "mean_us_per_call": 14.93
+        },
+        {
+          "kernel": "void rms_norm_mul_rope_f32<64, false, float, true>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 14.59,
+          "mean_us_per_call": 2.43
+        },
+        {
+          "kernel": "void concat_cont<unsigned int, 0>",
+          "calls_per_pass": 12.0,
+          "total_us_per_pass": 14.59,
+          "mean_us_per_call": 1.22
+        },
+        {
+          "kernel": "void k_bin_bcast<&(op_add(float, float)), float, float, float, float const*>",
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 13.89,
+          "mean_us_per_call": 3.47
+        },
+        {
+          "kernel": "_ZL16k_set_rows_quantIfl10block_q4_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q4_0_blockS2_PS0_EEEvPKT_PKT0_S4_llllllllllllll15HIP_vector_typeIjLj3EESF_SF_SF_SF_",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 11.06,
+          "mean_us_per_call": 3.69
+        },
+        {
+          "kernel": "void rms_norm_mul_q8_1_f32<1024, 2, (mmq_q8_1_ds_layout)0, true>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 10.73,
+          "mean_us_per_call": 1.79
+        },
+        {
+          "kernel": "void argmax_f32_stage2<64>",
+          "calls_per_pass": 7.0,
+          "total_us_per_pass": 10.08,
+          "mean_us_per_call": 1.44
+        },
+        {
+          "kernel": "void k_bin_bcast_f32_vec4<&(op_add(float, float)), false, true>",
+          "calls_per_pass": 9.0,
+          "total_us_per_pass": 9.66,
+          "mean_us_per_call": 1.07
+        },
+        {
+          "kernel": "softcap_f32",
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 9.61,
+          "mean_us_per_call": 2.4
+        },
+        {
+          "kernel": "void unary_op_kernel<&(op_tanh(float)), float>",
+          "calls_per_pass": 7.0,
+          "total_us_per_pass": 7.68,
+          "mean_us_per_call": 1.1
+        },
+        {
+          "kernel": "void fwht_cuda<128, float>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 6.72,
+          "mean_us_per_call": 1.12
+        },
+        {
+          "kernel": "void k_get_rows<32, 1, &(dequantize_q8_0(void const*, long, int, HIP_vector_type<float, 2u>&)), float>",
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 6.41,
+          "mean_us_per_call": 1.6
+        },
+        {
+          "kernel": "__amd_rocclr_copyBufferRectUnaligned",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 5.8,
+          "mean_us_per_call": 5.8
+        },
+        {
+          "kernel": "void unary_gated_op_kernel<&(op_silu(float)), float>",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 5.37,
+          "mean_us_per_call": 1.79
+        },
+        {
+          "kernel": "_ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q8_0_blockS2_PS0_EEEvPKT_PKT0_S4_llllllllllllll15HIP_vector_typeIjLj3EESF_SF_SF_SF_",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 5.14,
+          "mean_us_per_call": 1.71
+        },
+        {
+          "kernel": "__amd_rocclr_copyBuffer",
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 4.87,
+          "mean_us_per_call": 1.22
+        },
+        {
+          "kernel": "void rms_norm_f32<float, 1024, 1, true, true, false, false, float>",
+          "calls_per_pass": 2.0,
+          "total_us_per_pass": 3.97,
+          "mean_us_per_call": 1.99
+        },
+        {
+          "kernel": "void k_bin_bcast_f32_vec4<&(op_mul(float, float)), false, true>",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 3.6,
+          "mean_us_per_call": 1.2
+        }
+      ],
+      "mmq_few_wmma_breakdown": [
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)13, true, false>",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 531.67,
+          "mean_us_per_call": 531.67
+        }
+      ],
+      "v19_tracked_kernels": {
+        "void mul_mat_q_few_wmma<(ggml_type)13, true, false>": {
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 531.67,
+          "mean_us_per_call": 531.67
+        }
+      }
+    }
+  },
+  "v19_live_dspark_d65k_D5_M6_adaptive": {
+    "total_trace_dispatches": 302725,
+    "max_trace_scratch_bytes": 124,
+    "target_verify": {
+      "passes_sampled": 47,
+      "dispatches_per_pass": 1436,
+      "median_wall_ms": 26.925,
+      "median_gpu_busy_ms": 21.928,
+      "median_host_gap_ms": 4.998,
+      "gpu_util_pct": 81.44,
+      "gap_p50_us": 3.4,
+      "gap_p90_us": 3.56,
+      "max_scratch_bytes": 0,
+      "top_kernels_by_time": [
+        {
+          "kernel": "void mul_mat_q_few_wmma<",
+          "calls_per_pass": 239.0,
+          "total_us_per_pass": 8149.96,
+          "mean_us_per_call": 34.1
+        },
+        {
+          "kernel": "void flash_attn_ext_f16<128, 128, 8, 4, false, false, false, (ggml_type)8, (ggml_type)2, true>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 4762.44,
+          "mean_us_per_call": 99.22
+        },
+        {
+          "kernel": "void mul_mat_vec_q_moe<",
+          "calls_per_pass": 51.0,
+          "total_us_per_pass": 4007.65,
+          "mean_us_per_call": 78.58
+        },
+        {
+          "kernel": "void mul_mat_vec_q<",
+          "calls_per_pass": 47.0,
+          "total_us_per_pass": 469.94,
+          "mean_us_per_call": 10.0
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 6, 0, (mmq_q8_1_ds_layout)0>",
+          "calls_per_pass": 36.0,
+          "total_us_per_pass": 463.38,
+          "mean_us_per_call": 12.87
+        },
+        {
+          "kernel": "void mul_mat_f<__hip_bfloat162, 32, 6, 6>",
+          "calls_per_pass": 64.0,
+          "total_us_per_pass": 414.22,
+          "mean_us_per_call": 6.47
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 6, -1, (mmq_q8_1_ds_layout)0>",
+          "calls_per_pass": 24.0,
+          "total_us_per_pass": 301.99,
+          "mean_us_per_call": 12.58
+        },
+        {
+          "kernel": "void short_conv_f32<false, false, false>",
+          "calls_per_pass": 88.0,
+          "total_us_per_pass": 296.32,
+          "mean_us_per_call": 3.37
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 6, 2, (mmq_q8_1_ds_layout)0>",
+          "calls_per_pass": 19.0,
+          "total_us_per_pass": 249.74,
+          "mean_us_per_call": 13.14
+        },
+        {
+          "kernel": "void flash_attn_stream_k_fixup_uniform<128, 8, 4, true>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 215.86,
+          "mean_us_per_call": 4.5
+        },
+        {
+          "kernel": "void mul_mat_vec_f<float, float, 6, 256, false, false, float>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 194.89,
+          "mean_us_per_call": 4.06
+        },
+        {
+          "kernel": "void depth_mix_f32<192, 4, false>",
+          "calls_per_pass": 34.0,
+          "total_us_per_pass": 192.57,
+          "mean_us_per_call": 5.66
+        },
+        {
+          "kernel": "void topk_moe_cuda<128, true>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 171.76,
+          "mean_us_per_call": 3.58
+        },
+        {
+          "kernel": "void loop_ctrl_fused_rms_q8_f32<192, 4, 2, 6, 0, (mmq_q8_1_ds_layout)1>",
+          "calls_per_pass": 13.0,
+          "total_us_per_pass": 169.21,
+          "mean_us_per_call": 13.02
+        },
+        {
+          "kernel": "void depth_mix_f32<192, 4, true>",
+          "calls_per_pass": 32.0,
+          "total_us_per_pass": 146.33,
+          "mean_us_per_call": 4.57
+        },
+        {
+          "kernel": "void mul_mat_vec_f<__hip_bfloat16, float, 6, 256, false, false, float>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 144.91,
+          "mean_us_per_call": 3.02
+        },
+        {
+          "kernel": "void situ_f32_vec4_q8_1_mmvq<false>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 144.28,
+          "mean_us_per_call": 3.01
+        },
+        {
+          "kernel": "void quantize_mmq_few_id_q8_1<float, (mmq_q8_1_ds_layout)0, true>",
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 134.92,
+          "mean_us_per_call": 3.0
+        },
+        {
+          "kernel": "void short_conv_moe_f32<true, false, 6, 8>",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 134.36,
+          "mean_us_per_call": 2.8
+        },
+        {
+          "kernel": "void short_conv_depth_mix_f32<192, true>",
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 128.18,
+          "mean_us_per_call": 8.01
+        },
+        {
+          "kernel": "void mul_mat_k16_l2_clip_f32<8, true, false>",
+          "calls_per_pass": 40.0,
+          "total_us_per_pass": 120.82,
+          "mean_us_per_call": 3.02
+        },
+        {
+          "kernel": "void qkv_fwht_set_rows_f32<",
+          "calls_per_pass": 48.0,
+          "total_us_per_pass": 91.04,
+          "mean_us_per_call": 1.9
+        },
+        {
+          "kernel": "void k_get_rows_float<float, float>",
+          "calls_per_pass": 49.0,
+          "total_us_per_pass": 86.66,
+          "mean_us_per_call": 1.77
+        },
+        {
+          "kernel": "void short_conv_f32<true, false, false>",
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 78.39,
+          "mean_us_per_call": 4.9
+        },
+        {
+          "kernel": "void short_conv_depth_mix_f32<192, false>",
+          "calls_per_pass": 11.0,
+          "total_us_per_pass": 77.64,
+          "mean_us_per_call": 7.06
+        }
+      ],
+      "mmq_few_wmma_breakdown": [
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)14, true, false>",
+          "calls_per_pass": 119.0,
+          "total_us_per_pass": 1626.91,
+          "mean_us_per_call": 13.67
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)18, true, true>",
+          "calls_per_pass": 14.0,
+          "total_us_per_pass": 1488.0,
+          "mean_us_per_call": 106.29
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)21, true, true>",
+          "calls_per_pass": 10.0,
+          "total_us_per_pass": 1199.79,
+          "mean_us_per_call": 119.98
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)13, true, false>",
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 1111.03,
+          "mean_us_per_call": 24.69
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)16, true, true>",
+          "calls_per_pass": 8.0,
+          "total_us_per_pass": 846.43,
+          "mean_us_per_call": 105.8
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)22, true, true>",
+          "calls_per_pass": 7.0,
+          "total_us_per_pass": 840.14,
+          "mean_us_per_call": 120.02
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)17, true, true>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 653.88,
+          "mean_us_per_call": 108.98
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)12, true, false>",
+          "calls_per_pass": 30.0,
+          "total_us_per_pass": 383.78,
+          "mean_us_per_call": 12.79
+        }
+      ],
+      "v19_tracked_kernels": {
+        "void mul_mat_q_few_wmma<(ggml_type)12, true, false>": {
+          "calls_per_pass": 30.0,
+          "total_us_per_pass": 383.78,
+          "mean_us_per_call": 12.79
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)13, true, false>": {
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 1111.03,
+          "mean_us_per_call": 24.69
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)14, true, false>": {
+          "calls_per_pass": 119.0,
+          "total_us_per_pass": 1626.91,
+          "mean_us_per_call": 13.67
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)16, true, true>": {
+          "calls_per_pass": 8.0,
+          "total_us_per_pass": 846.43,
+          "mean_us_per_call": 105.8
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)17, true, true>": {
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 653.88,
+          "mean_us_per_call": 108.98
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)18, true, true>": {
+          "calls_per_pass": 14.0,
+          "total_us_per_pass": 1488.0,
+          "mean_us_per_call": 106.29
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)21, true, true>": {
+          "calls_per_pass": 10.0,
+          "total_us_per_pass": 1199.79,
+          "mean_us_per_call": 119.98
+        },
+        "void mul_mat_q_few_wmma<(ggml_type)22, true, true>": {
+          "calls_per_pass": 7.0,
+          "total_us_per_pass": 840.14,
+          "mean_us_per_call": 120.02
+        },
+        "void mul_mat_vec_q_moe<(ggml_type)19, 4, false>": {
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 280.27,
+          "mean_us_per_call": 93.42
+        },
+        "void mul_mat_vec_q_moe<(ggml_type)20, 8, false>": {
+          "calls_per_pass": 45.0,
+          "total_us_per_pass": 3471.14,
+          "mean_us_per_call": 77.14
+        },
+        "void mul_mat_vec_q_moe<(ggml_type)42, 4, false>": {
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 256.24,
+          "mean_us_per_call": 85.41
+        },
+        "void qkv_fwht_set_rows_f32<(ggml_type)8, (ggml_type)2, true, false>": {
+          "calls_per_pass": 40.0,
+          "total_us_per_pass": 75.85,
+          "mean_us_per_call": 1.9
+        },
+        "void qkv_fwht_set_rows_f32<(ggml_type)8, (ggml_type)2, true, true>": {
+          "calls_per_pass": 8.0,
+          "total_us_per_pass": 15.19,
+          "mean_us_per_call": 1.9
+        }
+      }
+    },
+    "dspark_draft": {
+      "passes_sampled": 43,
+      "dispatches_per_pass": 181,
+      "median_wall_ms": 2.686,
+      "median_gpu_busy_ms": 2.085,
+      "median_host_gap_ms": 0.599,
+      "gpu_util_pct": 77.63,
+      "gap_p50_us": 3.28,
+      "gap_p90_us": 3.44,
+      "max_scratch_bytes": 0,
+      "top_kernels_by_time": [
+        {
+          "kernel": "void mul_mat_vec_q<",
+          "calls_per_pass": 31.0,
+          "total_us_per_pass": 889.26,
+          "mean_us_per_call": 28.69
+        },
+        {
+          "kernel": "void mul_mat_q_few_wmma<",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 535.53,
+          "mean_us_per_call": 535.53
+        },
+        {
+          "kernel": "void flash_attn_ext_f16<128, 128, 8, 4, false, false, false, (ggml_type)8, (ggml_type)2, false>",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 338.69,
+          "mean_us_per_call": 112.9
+        },
+        {
+          "kernel": "void argmax_f32_stage1<256>",
+          "calls_per_pass": 9.0,
+          "total_us_per_pass": 41.25,
+          "mean_us_per_call": 4.58
+        },
+        {
+          "kernel": "void concat_cont<unsigned int, 1>",
+          "calls_per_pass": 5.0,
+          "total_us_per_pass": 39.39,
+          "mean_us_per_call": 7.88
+        },
+        {
+          "kernel": "void quantize_q8_1<float>",
+          "calls_per_pass": 16.0,
+          "total_us_per_pass": 20.47,
+          "mean_us_per_call": 1.28
+        },
+        {
+          "kernel": "void concat_cont<unsigned int, 0>",
+          "calls_per_pass": 15.0,
+          "total_us_per_pass": 18.14,
+          "mean_us_per_call": 1.21
+        },
+        {
+          "kernel": "void k_bin_bcast<&(op_add(float, float)), float, float, float, float const*>",
+          "calls_per_pass": 5.0,
+          "total_us_per_pass": 17.75,
+          "mean_us_per_call": 3.55
+        },
+        {
+          "kernel": "pad_f32",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 17.65,
+          "mean_us_per_call": 17.65
+        },
+        {
+          "kernel": "void flash_attn_stream_k_fixup_uniform<128, 8, 4, true>",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 16.73,
+          "mean_us_per_call": 5.58
+        },
+        {
+          "kernel": "void rms_norm_mul_rope_f32<64, false, float, true>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 14.75,
+          "mean_us_per_call": 2.46
+        },
+        {
+          "kernel": "void argmax_f32_stage2<64>",
+          "calls_per_pass": 9.0,
+          "total_us_per_pass": 12.88,
+          "mean_us_per_call": 1.43
+        },
+        {
+          "kernel": "softcap_f32",
+          "calls_per_pass": 5.0,
+          "total_us_per_pass": 11.93,
+          "mean_us_per_call": 2.39
+        },
+        {
+          "kernel": "void k_bin_bcast_f32_vec4<&(op_add(float, float)), false, true>",
+          "calls_per_pass": 10.0,
+          "total_us_per_pass": 11.19,
+          "mean_us_per_call": 1.12
+        },
+        {
+          "kernel": "_ZL16k_set_rows_quantIfl10block_q4_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q4_0_blockS2_PS0_EEEvPKT_PKT0_S4_llllllllllllll15HIP_vector_typeIjLj3EESF_SF_SF_SF_",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 11.15,
+          "mean_us_per_call": 3.72
+        },
+        {
+          "kernel": "void rms_norm_mul_q8_1_f32<1024, 2, (mmq_q8_1_ds_layout)0, true>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 10.67,
+          "mean_us_per_call": 1.78
+        },
+        {
+          "kernel": "void unary_op_kernel<&(op_tanh(float)), float>",
+          "calls_per_pass": 9.0,
+          "total_us_per_pass": 10.01,
+          "mean_us_per_call": 1.11
+        },
+        {
+          "kernel": "void k_get_rows<32, 1, &(dequantize_q8_0(void const*, long, int, HIP_vector_type<float, 2u>&)), float>",
+          "calls_per_pass": 5.0,
+          "total_us_per_pass": 7.76,
+          "mean_us_per_call": 1.55
+        },
+        {
+          "kernel": "__amd_rocclr_copyBufferRectUnaligned",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 7.39,
+          "mean_us_per_call": 7.39
+        },
+        {
+          "kernel": "void fwht_cuda<128, float>",
+          "calls_per_pass": 6.0,
+          "total_us_per_pass": 6.73,
+          "mean_us_per_call": 1.12
+        },
+        {
+          "kernel": "__amd_rocclr_copyBuffer",
+          "calls_per_pass": 5.0,
+          "total_us_per_pass": 6.05,
+          "mean_us_per_call": 1.21
+        },
+        {
+          "kernel": "void unary_gated_op_kernel<&(op_silu(float)), float>",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 5.68,
+          "mean_us_per_call": 1.89
+        },
+        {
+          "kernel": "_ZL16k_set_rows_quantIfl10block_q8_0Li32ETnPFvPKfPT1_EXadL_ZL23quantize_f32_q8_0_blockS2_PS0_EEEvPKT_PKT0_S4_llllllllllllll15HIP_vector_typeIjLj3EESF_SF_SF_SF_",
+          "calls_per_pass": 3.0,
+          "total_us_per_pass": 5.16,
+          "mean_us_per_call": 1.72
+        },
+        {
+          "kernel": "void k_bin_bcast_f32_vec4<&(op_sub(float, float)), false, true>",
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 4.81,
+          "mean_us_per_call": 1.2
+        },
+        {
+          "kernel": "void k_bin_bcast_f32_vec4<&(op_mul(float, float)), false, true>",
+          "calls_per_pass": 4.0,
+          "total_us_per_pass": 4.67,
+          "mean_us_per_call": 1.17
+        }
+      ],
+      "mmq_few_wmma_breakdown": [
+        {
+          "kernel": "void mul_mat_q_few_wmma<(ggml_type)13, true, false>",
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 535.53,
+          "mean_us_per_call": 535.53
+        }
+      ],
+      "v19_tracked_kernels": {
+        "void mul_mat_q_few_wmma<(ggml_type)13, true, false>": {
+          "calls_per_pass": 1.0,
+          "total_us_per_pass": 535.53,
+          "mean_us_per_call": 535.53
+        }
+      }
+    }
+  }
+}

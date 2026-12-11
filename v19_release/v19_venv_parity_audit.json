@@ -1,0 +1,233 @@
+{
+  "date": "2026-12-11",
+  "track": "Track 1 (Step 4C) \u2014 Cached Venv Parity Fix Only",
+  "python_version": "3.10.22",
+  "gate_pass": true,
+  "untouched_venvs": [
+    "django",
+    "sympy",
+    "sphinx"
+  ],
+  "untouched_manifests": [
+    "swebench_verified_50_manifest.json",
+    "holdout50"
+  ],
+  "venv_diffs": {
+    "pytest": {
+      "added": {
+        "atomicwrites": "1.4.1",
+        "more-itertools": "11.1.0",
+        "toml": "0.10.2",
+        "wcwidth": "0.9.6"
+      },
+      "removed": {},
+      "changed": {
+        "hypothesis": {
+          "from": "6.168.5",
+          "to": "6.56.4"
+        },
+        "pluggy": {
+          "from": "1.7.0",
+          "to": "1.0.0"
+        }
+      }
+    },
+    "pylint": {
+      "added": {
+        "py": "1.11.0",
+        "toml": "0.10.2"
+      },
+      "removed": {},
+      "changed": {
+        "tomlkit": {
+          "from": "0.15.3",
+          "to": "0.10.2"
+        }
+      }
+    },
+    "flask": {
+      "added": {},
+      "removed": {},
+      "changed": {
+        "click": {
+          "from": "8.5.1",
+          "to": "8.1.7"
+        }
+      }
+    }
+  },
+  "harness_fix": "prepare_swebench_sandboxes.py: preserve pyproject.toml addopts for pytest repo so -p pytester registers pytester_example_dir; update REPO_SPECS pins for pytest/pylint/flask only.",
+  "repaired_repo_gold_verification": {
+    "pytest-dev/pytest": {
+      "n_tested": 3,
+      "n_pass": 3,
+      "gate_ge_3_pass": true,
+      "instances": [
+        {
+          "instance_id": "pytest-dev__pytest-10051",
+          "dataset": "SWE-bench_Verified",
+          "version": "7.2",
+          "pass": true,
+          "base_f2p": "0/1",
+          "gold_f2p": "1/1",
+          "gold_p2p": "15/15",
+          "gold_rc": 0,
+          "wall_s": 0.72
+        },
+        {
+          "instance_id": "pytest-dev__pytest-10081",
+          "dataset": "SWE-bench_Verified",
+          "version": "7.2",
+          "pass": true,
+          "base_f2p": "0/1",
+          "gold_f2p": "1/1",
+          "gold_p2p": "63/63",
+          "gold_rc": 0,
+          "wall_s": 3.34
+        },
+        {
+          "instance_id": "pytest-dev__pytest-10356",
+          "dataset": "SWE-bench_Verified",
+          "version": "7.2",
+          "pass": true,
+          "base_f2p": "0/1",
+          "gold_f2p": "1/1",
+          "gold_p2p": "79/79",
+          "gold_rc": 0,
+          "wall_s": 2.95
+        }
+      ]
+    },
+    "pylint-dev/pylint": {
+      "n_tested": 4,
+      "n_pass": 4,
+      "gate_ge_3_pass": true,
+      "instances": [
+        {
+          "instance_id": "pylint-dev__pylint-4551",
+          "dataset": "SWE-bench_Verified",
+          "version": "2.9",
+          "pass": true,
+          "base_f2p": "0/10",
+          "gold_f2p": "10/10",
+          "gold_p2p": "0/0",
+          "gold_rc": 0,
+          "wall_s": 1.12
+        },
+        {
+          "instance_id": "pylint-dev__pylint-4970",
+          "dataset": "SWE-bench_Verified",
+          "version": "2.10",
+          "pass": true,
+          "base_f2p": "0/1",
+          "gold_f2p": "1/1",
+          "gold_p2p": "17/17",
+          "gold_rc": 0,
+          "wall_s": 1.13
+        },
+        {
+          "instance_id": "pylint-dev__pylint-6386",
+          "dataset": "SWE-bench_Verified",
+          "version": "2.14",
+          "pass": true,
+          "base_f2p": "0/1",
+          "gold_f2p": "1/1",
+          "gold_p2p": "7/7",
+          "gold_rc": 0,
+          "wall_s": 1.55
+        },
+        {
+          "instance_id": "pylint-dev__pylint-6903",
+          "dataset": "SWE-bench_Verified",
+          "version": "2.15",
+          "pass": true,
+          "base_f2p": "0/1",
+          "gold_f2p": "1/1",
+          "gold_p2p": "8/8",
+          "gold_rc": 0,
+          "wall_s": 13.1
+        }
+      ]
+    },
+    "pallets/flask": {
+      "n_tested": 3,
+      "n_pass": 3,
+      "gate_ge_3_pass": true,
+      "instances": [
+        {
+          "instance_id": "pallets__flask-5014",
+          "dataset": "SWE-bench_Verified",
+          "version": "2.3",
+          "pass": true,
+          "base_f2p": "0/1",
+          "gold_f2p": "1/1",
+          "gold_p2p": "59/59",
+          "gold_rc": 0,
+          "wall_s": 0.68
+        },
+        {
+          "instance_id": "pallets__flask-4045",
+          "dataset": "SWE-bench_Lite",
+          "version": "2.0",
+          "pass": true,
+          "base_f2p": "0/2",
+          "gold_f2p": "2/2",
+          "gold_p2p": "50/50",
+          "gold_rc": 1,
+          "wall_s": 7.83
+        },
+        {
+          "instance_id": "pallets__flask-5063",
+          "dataset": "SWE-bench_Lite",
+          "version": "2.3",
+          "pass": true,
+          "base_f2p": "0/2",
+          "gold_f2p": "2/2",
+          "gold_p2p": "54/54",
+          "gold_rc": 0,
+          "wall_s": 0.61
+        }
+      ]
+    }
+  },
+  "untouched_repo_regression_check": {
+    "django/django": {
+      "instance_id": "django__django-13933",
+      "dataset": "m50_untouched_regression",
+      "version": "4.0",
+      "pass": true,
+      "base_f2p": "0/1",
+      "gold_f2p": "1/1",
+      "gold_p2p": "19/19",
+      "gold_rc": 0,
+      "wall_s": 2.18
+    },
+    "sympy/sympy": {
+      "instance_id": "sympy__sympy-20916",
+      "dataset": "m50_untouched_regression",
+      "version": "1.8",
+      "pass": true,
+      "base_f2p": "0/1",
+      "gold_f2p": "1/1",
+      "gold_p2p": "1/1",
+      "gold_rc": 0,
+      "wall_s": 2.47
+    },
+    "sphinx-doc/sphinx": {
+      "instance_id": "sphinx-doc__sphinx-10466",
+      "dataset": "m50_untouched_regression",
+      "version": "5.0",
+      "pass": true,
+      "base_f2p": "0/1",
+      "gold_f2p": "1/1",
+      "gold_p2p": "6/6",
+      "gold_rc": 0,
+      "wall_s": 3.77
+    }
+  },
+  "notes": {
+    "pytest": "All 3 v7.2 SWE-bench Verified rows pass 100%; older pytest 4.x-6.x rows hit Python 3.10 ast.alias lineno AST change.",
+    "pylint": "4 SWE-bench Verified rows pass 100% (v2.9, v2.10, v2.14, v2.15) after installing py==1.11.0, toml==0.10.2, and pinning tomlkit==0.10.2.",
+    "flask": "SWE-bench Verified contains only 1 Flask row (pallets__flask-5014, v2.3); verified 2 additional SWE-bench Lite rows (4045 v2.0, 5063 v2.3) plus full 244/244 Flask 2.3.2 CLI/basic/blueprints test pass after pinning click==8.1.7 (fixing CliRunner mix_stderr removal in click 8.5.1)."
+  }
+}

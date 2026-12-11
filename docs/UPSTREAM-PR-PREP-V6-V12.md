@@ -191,6 +191,26 @@ Four PRs are **immediately standalone on `origin/master`** (`PR-1`, `PR-2`, `PR-
 - **Summary:** Adds `short_conv_depth_mix_f32<192, do_rms>` fusing `short_conv(has_res=true)` with downstream `Q=1 depth_mix` (and optional `RMS_NORM + MUL`), cutting per-call GPU time to `7.09 µs` (`do_rms=false`) and `8.03 µs` (`do_rms=true`) vs `12.04 / 17.34 µs` unfused.
 - **Verification:** **`0 B` spill** (`80–86` VGPRs) on `gfx1201`; `SSM_CONV` / `RMS_NORM` `100%` PASS; `0.00000000` KLD & bit-exact SHAs; removes **`-43` target-verify dispatches/pass** (`16` `do_rms=true` + `11` `do_rms=false`). Full V18 Wave 2 reduces target-verify dispatches **`1,745 -> 1,538` (`-207`, `-11.86%`; cumulative `-438` vs V16 `-22.17%`)**, lifting `d=8K +1.70%`, `d=48K +1.72%`, `d=90K +1.13%`, `warm_agent_16k +1.79%`, `diverse +1.68%` (`-1.12%` J/tok), and Gate 4A 12-task wall **`-2.34%`** (`-2.30%` energy).
 
+#### PR-24 (`19b-1` — V19 Promoted): Fuse `Q(l2_clip+FWHT128) + K(l2_clip+FWHT128+SET_ROWS) + V(rms_norm+FWHT64+SET_ROWS)`
+- **Commit (on `v19-opt`):** `934e27bbc` (`v19_release/patches/0001-cuda-fuse-Q-l2_clip-FWHT128-K-l2_clip-FWHT128-SET_RO.patch`) | **Files (3):** `ggml/src/ggml-cuda/fusion.cu`, `ggml/src/ggml-cuda/norm.cu`, `ggml/src/ggml-cuda/norm.cuh`
+- **Summary:** Merges the 3 independent per-layer Q/K/V post-projection norm+FWHT+KV-cache write kernels into a single unified grid launch `qkv_fwht_set_rows_f32<...>` with exact per-op FP32 accumulation order.
+- **Verification:** **`0 B` spill** (`17–25` VGPRs, `0 B` LDS) on `gfx1201`; `SET_ROWS` `212/212`, `RMS_NORM` `121/121`, `L2_NORM` `21/21` PASS; `0.00000000` KLD & bit-exact SHAs; removes **`-96` target-verify dispatches/pass** (`1,538 -> 1,442`, `48/48` layers fused, Q/K/V GPU time `234.87 -> 90.33 µs` `-61.5%`).
+
+#### PR-25 (`19c-3a` — V19 Promoted): Prune Unused Half-Lane `Q4_K`/`Q5_K`/`Q6_K` Loads & Unpack in `mul_mat_q_few_wmma` on RDNA 4
+- **Commit (on `v19-opt`):** `a5e8b1894` (`v19_release/patches/0002-cuda-prune-unused-half-lane-Q4_K-Q5_K-Q6_K-loads-unp.patch`) | **Files (1):** `ggml/src/ggml-cuda/mmq-few.cu`
+- **Summary:** On RDNA 4 (`MMQ_FEW_WMMA_NE == 2`, Wave32 `16×16×16` WMMA), prunes the unused half-lane weight loads and unpack instructions in `Q4_K`/`Q5_K`/`Q6_K` `mul_mat_q_few_wmma`, cutting 50% of weight loads/unpack ALU and lowering `Q6_K` VGPRs from `152 -> 122` (`Q4_K`/`Q5_K` SGPRs `48 -> 34`).
+- **Verification:** **`0 B` spill** on `gfx1201`; `MUL_MAT` `2,877/2,877` PASS; `0.00000000` KLD & bit-exact SHAs; live `rocprofv3` `Q6_K -8.65%`, `Q5_K -11.83%`, `Q4_K -13.03%`.
+
+#### PR-26 (`19c-3b` — V19 Promoted): Bit-Exact `ncols == 1` Fast-Path for RDNA 4 MoE `IQ2`/`IQ3` `mul_mat_q_few_wmma`
+- **Commit (on `v19-opt`):** `1dfb3ac87` (`v19_release/patches/0003-cuda-add-bit-exact-ncols-1-fast-path-for-RDNA4-MoE-I.patch`) | **Files (1):** `ggml/src/ggml-cuda/mmq-few.cu`
+- **Summary:** Adds a wave-uniform scalar `if (ncols == 1)` specialization outside the inner `iu` loop for RDNA 4 MoE `IQ2`/`IQ3` `mul_mat_q_few_wmma` (~85% of active 128-expert pairs), cutting 7/8 of `d` loads and FP scale/FMA epilogue with zero EXEC-mask divergence.
+- **Verification:** **`0 B` spill** on `gfx1201`; `MUL_MAT_ID` `1,506/1,506` PASS; `0.00000000` KLD & bit-exact SHAs.
+
+#### PR-27 (`19c-3d` — V19 Promoted): Bit-Exact `ncols == 2` Fast-Path for RDNA 4 MoE `IQ2`/`IQ3` `mul_mat_q_few_wmma`
+- **Commit (on `v19-opt`):** `33f665bac` (`v19_release/patches/0004-cuda-add-bit-exact-ncols-2-fast-path-for-RDNA4-MoE-I.patch`) | **Files (1):** `ggml/src/ggml-cuda/mmq-few.cu`
+- **Summary:** Extends the wave-uniform scalar specialization to `if (ncols == 2)` covering the next ~13–18% of active 128-expert MoE pairs.
+- **Verification:** **`0 B` spill** on `gfx1201`; `MUL_MAT_ID` `1,506/1,506` PASS; `0.00000000` KLD & bit-exact SHAs. Full V19 (`PR-24..PR-27`) cuts `mul_mat_q_few_wmma` GPU time **`-16.51%` (`9.200 -> 7.681 ms`)** (`IQ2_S -26.59%`, `IQ2_XS -26.00%`, `IQ2_XXS -25.93%`, `IQ3_XXS -16.27%`) and dispatches **`1,538 -> 1,442` (`-96`)**, lifting counterbalanced ABBA **`d=8K +7.41%` (`135.74 tok/s`)**, **`d=48K +5.21%` (`96.40 tok/s`)**, **`d=90K +5.84%` (`86.30 tok/s`)**, **`warm_agent_16k +6.27%`** (`-4.65%` energy), **`diverse +4.37%`** (`-3.21%` J/tok), and Gate 4A wall **`-4.20%`** (`-5.01%` energy).
+
 ---
 
 ## 4. Hygiene & Sign-Off Checklist Before Pushing Upstream
@@ -198,6 +218,6 @@ Four PRs are **immediately standalone on `origin/master`** (`PR-1`, `PR-2`, `PR-
 - [x] Rebased cleanly on `ggml-org/llama.cpp` `origin/master` (`ebbaef190`) in isolated staging clone (`neon-bonsai-lab:~/workspace/upstream-pr-staging/llama.cpp`).
 - [x] Zero `BAKI` / `LLAMA_BAKI` / temporary debug env vars in any PR branch (only optional `GGML_CUDA_INKLING2_FUSE_DISABLE` debug toggle in PR-5b/PR-6 — can be stripped in 1 minute if reviewers prefer).
 - [x] All HIP / RDNA 4 / WMMA paths guarded under `#if defined(GGML_USE_HIP)`, `#if defined(AMD_WMMA_AVAILABLE)`, and/or `GGML_CUDA_CC_IS_RDNA4(cc)`.
-- [x] `0 B` register spill verified via `llvm-readelf --notes` (`gfx1201`) on all new/modified kernels across all PRs (`PR-1..PR-23`).
-- [x] `100%` `test-backend-ops` (`27,484/27,484` on `PR-1..PR-6`, plus full re-verification on `PR-7..PR-23`) & `test-chat` PASS + canonical `llama-bench` and live `rocprofv3` before/after measured on BAKI RX 9070.
+- [x] `0 B` register spill verified via `llvm-readelf --notes` (`gfx1201`) on all new/modified kernels across all PRs (`PR-1..PR-27`).
+- [x] `100%` `test-backend-ops` (`27,484/27,484` on `PR-1..PR-6`, plus full re-verification on `PR-7..PR-27`) & `test-chat` PASS + canonical `llama-bench` and live `rocprofv3` before/after measured on BAKI RX 9070.
 - [ ] **Awaiting explicit user sign-off** before pushing branches to a GitHub fork or opening public PRs against `ggml-org/llama.cpp`.
