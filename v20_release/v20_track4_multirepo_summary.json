@@ -1,0 +1,424 @@
+{
+  "runtime": {
+    "daily_env_target": "/home/asens/.gemini/antigravity/scratch/inkling2-baki-starter-kit/config/v20_profile_96k_b2048_ub1024_default.env",
+    "llama_cpp_commit": "710d266063b553a2fea179f54909605e5cadd0cd",
+    "server_bin": "candidates/cand22_v20_wave4_fusions_gfx1201/bin/llama-server"
+  },
+  "dataset": {
+    "name": "SWE-bench Verified Cross-Repo Generalization Split (V20 Track 4, 100% Gold-Verified, Disjoint from n=100)",
+    "total": 23,
+    "disjoint_from_m50_and_holdout50": true,
+    "flask_note": "pallets/flask has only 1 instance total in SWE-bench Verified (pallets__flask-5014), already in m50 (0 disjoint rows available).",
+    "by_repo": {
+      "pytest-dev/pytest": 16,
+      "pylint-dev/pylint": 4,
+      "psf/requests": 3
+    },
+    "by_difficulty": {
+      "15 min - 1 hour": 8,
+      "<15 min fix": 10,
+      "1-4 hours": 5
+    }
+  },
+  "results": {
+    "pass1_s1v2": {
+      "resolved": 13,
+      "total": 23,
+      "rate_pct": 56.52,
+      "wilson_95_ci_pct": [
+        36.81,
+        74.37
+      ],
+      "energy_kj": 370.3,
+      "kj_per_solve": 28.48
+    },
+    "two_tier_plan2v2_A": {
+      "resolved": 16,
+      "total": 23,
+      "rate_pct": 69.57,
+      "wilson_95_ci_pct": [
+        49.13,
+        84.4
+      ]
+    },
+    "two_tier_plan2v2_B": {
+      "resolved": 16,
+      "total": 23,
+      "rate_pct": 69.57,
+      "wilson_95_ci_pct": [
+        49.13,
+        84.4
+      ]
+    },
+    "two_tier_s5select_v2": {
+      "resolved": 16,
+      "total": 23,
+      "rate_pct": 69.57,
+      "wilson_95_ci_pct": [
+        49.13,
+        84.4
+      ]
+    },
+    "two_tier_s5select_v3": {
+      "resolved": 16,
+      "total": 23,
+      "rate_pct": 69.57,
+      "wilson_95_ci_pct": [
+        49.13,
+        84.4
+      ],
+      "rescues_of_misses": 3,
+      "misses_total": 10,
+      "diff_synth_triggered": 8,
+      "diff_synth_valid": 3,
+      "diff_synth_changed_winner": 1,
+      "total_energy_kj": 1405.44,
+      "kj_per_solve": 87.84
+    },
+    "oracle_pass1_plus_plan2v2_AB": {
+      "resolved": 16,
+      "total": 23,
+      "rate_pct": 69.57,
+      "wilson_95_ci_pct": [
+        49.13,
+        84.4
+      ]
+    }
+  },
+  "by_repo": {
+    "pytest-dev/pytest": {
+      "total": 16,
+      "pass1_s1v2": 9,
+      "plan2v2_A": 12,
+      "plan2v2_B": 12,
+      "s5_v2": 12,
+      "s5_v3": 12,
+      "oracle": 12
+    },
+    "pylint-dev/pylint": {
+      "total": 4,
+      "pass1_s1v2": 1,
+      "plan2v2_A": 1,
+      "plan2v2_B": 1,
+      "s5_v2": 1,
+      "s5_v3": 1,
+      "oracle": 1
+    },
+    "psf/requests": {
+      "total": 3,
+      "pass1_s1v2": 3,
+      "plan2v2_A": 3,
+      "plan2v2_B": 3,
+      "s5_v2": 3,
+      "s5_v3": 3,
+      "oracle": 3
+    }
+  },
+  "by_difficulty": {
+    "15 min - 1 hour": {
+      "total": 8,
+      "pass1_s1v2": 5,
+      "plan2v2_A": 7,
+      "plan2v2_B": 7,
+      "s5_v2": 7,
+      "s5_v3": 7,
+      "oracle": 7
+    },
+    "<15 min fix": {
+      "total": 10,
+      "pass1_s1v2": 8,
+      "plan2v2_A": 8,
+      "plan2v2_B": 8,
+      "s5_v2": 8,
+      "s5_v3": 8,
+      "oracle": 8
+    },
+    "1-4 hours": {
+      "total": 5,
+      "pass1_s1v2": 0,
+      "plan2v2_A": 1,
+      "plan2v2_B": 1,
+      "s5_v2": 1,
+      "s5_v3": 1,
+      "oracle": 1
+    }
+  },
+  "per_task": [
+    {
+      "instance_id": "pytest-dev__pytest-10051",
+      "repo": "pytest-dev/pytest",
+      "version": "7.2",
+      "difficulty": "15 min - 1 hour",
+      "pass1_resolved": false,
+      "plan2v2_A_resolved": true,
+      "plan2v2_B_resolved": true,
+      "s5_v3_picked": "mr_plan2v2_A",
+      "s5_v3_resolved": true,
+      "oracle_resolved": true
+    },
+    {
+      "instance_id": "pytest-dev__pytest-10081",
+      "repo": "pytest-dev/pytest",
+      "version": "7.2",
+      "difficulty": "<15 min fix",
+      "pass1_resolved": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": null,
+      "s5_v3_resolved": true,
+      "oracle_resolved": true
+    },
+    {
+      "instance_id": "pytest-dev__pytest-10356",
+      "repo": "pytest-dev/pytest",
+      "version": "7.2",
+      "difficulty": "1-4 hours",
+      "pass1_resolved": false,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": "mr_plan2v2_A",
+      "s5_v3_resolved": false,
+      "oracle_resolved": false
+    },
+    {
+      "instance_id": "pytest-dev__pytest-8399",
+      "repo": "pytest-dev/pytest",
+      "version": "6.3",
+      "difficulty": "15 min - 1 hour",
+      "pass1_resolved": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": null,
+      "s5_v3_resolved": true,
+      "oracle_resolved": true
+    },
+    {
+      "instance_id": "pytest-dev__pytest-7982",
+      "repo": "pytest-dev/pytest",
+      "version": "6.2",
+      "difficulty": "<15 min fix",
+      "pass1_resolved": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": null,
+      "s5_v3_resolved": true,
+      "oracle_resolved": true
+    },
+    {
+      "instance_id": "pytest-dev__pytest-7490",
+      "repo": "pytest-dev/pytest",
+      "version": "6.0",
+      "difficulty": "15 min - 1 hour",
+      "pass1_resolved": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": null,
+      "s5_v3_resolved": true,
+      "oracle_resolved": true
+    },
+    {
+      "instance_id": "pytest-dev__pytest-7521",
+      "repo": "pytest-dev/pytest",
+      "version": "6.0",
+      "difficulty": "<15 min fix",
+      "pass1_resolved": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": null,
+      "s5_v3_resolved": true,
+      "oracle_resolved": true
+    },
+    {
+      "instance_id": "pytest-dev__pytest-7571",
+      "repo": "pytest-dev/pytest",
+      "version": "6.0",
+      "difficulty": "15 min - 1 hour",
+      "pass1_resolved": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": null,
+      "s5_v3_resolved": true,
+      "oracle_resolved": true
+    },
+    {
+      "instance_id": "pytest-dev__pytest-7205",
+      "repo": "pytest-dev/pytest",
+      "version": "5.4",
+      "difficulty": "<15 min fix",
+      "pass1_resolved": false,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": "mr_plan2v2_B",
+      "s5_v3_resolved": false,
+      "oracle_resolved": false
+    },
+    {
+      "instance_id": "pytest-dev__pytest-7236",
+      "repo": "pytest-dev/pytest",
+      "version": "5.4",
+      "difficulty": "15 min - 1 hour",
+      "pass1_resolved": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": null,
+      "s5_v3_resolved": true,
+      "oracle_resolved": true
+    },
+    {
+      "instance_id": "pytest-dev__pytest-7324",
+      "repo": "pytest-dev/pytest",
+      "version": "5.4",
+      "difficulty": "15 min - 1 hour",
+      "pass1_resolved": false,
+      "plan2v2_A_resolved": true,
+      "plan2v2_B_resolved": true,
+      "s5_v3_picked": "mr_plan2v2_A",
+      "s5_v3_resolved": true,
+      "oracle_resolved": true
+    },
+    {
+      "instance_id": "pytest-dev__pytest-7432",
+      "repo": "pytest-dev/pytest",
+      "version": "5.4",
+      "difficulty": "<15 min fix",
+      "pass1_resolved": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": null,
+      "s5_v3_resolved": true,
+      "oracle_resolved": true
+    },
+    {
+      "instance_id": "pytest-dev__pytest-6197",
+      "repo": "pytest-dev/pytest",
+      "version": "5.2",
+      "difficulty": "1-4 hours",
+      "pass1_resolved": false,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": "mr_plan2v2_A",
+      "s5_v3_resolved": false,
+      "oracle_resolved": false
+    },
+    {
+      "instance_id": "pytest-dev__pytest-6202",
+      "repo": "pytest-dev/pytest",
+      "version": "5.2",
+      "difficulty": "<15 min fix",
+      "pass1_resolved": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": null,
+      "s5_v3_resolved": true,
+      "oracle_resolved": true
+    },
+    {
+      "instance_id": "pytest-dev__pytest-5787",
+      "repo": "pytest-dev/pytest",
+      "version": "5.1",
+      "difficulty": "1-4 hours",
+      "pass1_resolved": false,
+      "plan2v2_A_resolved": true,
+      "plan2v2_B_resolved": true,
+      "s5_v3_picked": "mr_plan2v2_A",
+      "s5_v3_resolved": true,
+      "oracle_resolved": true
+    },
+    {
+      "instance_id": "pytest-dev__pytest-5840",
+      "repo": "pytest-dev/pytest",
+      "version": "5.1",
+      "difficulty": "15 min - 1 hour",
+      "pass1_resolved": false,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": "mr_plan2v2_B",
+      "s5_v3_resolved": false,
+      "oracle_resolved": false
+    },
+    {
+      "instance_id": "pylint-dev__pylint-8898",
+      "repo": "pylint-dev/pylint",
+      "version": "3.0",
+      "difficulty": "1-4 hours",
+      "pass1_resolved": false,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": "mr_plan2v2_A",
+      "s5_v3_resolved": false,
+      "oracle_resolved": false
+    },
+    {
+      "instance_id": "pylint-dev__pylint-6903",
+      "repo": "pylint-dev/pylint",
+      "version": "2.15",
+      "difficulty": "<15 min fix",
+      "pass1_resolved": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": null,
+      "s5_v3_resolved": true,
+      "oracle_resolved": true
+    },
+    {
+      "instance_id": "pylint-dev__pylint-4970",
+      "repo": "pylint-dev/pylint",
+      "version": "2.10",
+      "difficulty": "<15 min fix",
+      "pass1_resolved": false,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": "mr_plan2v2_A",
+      "s5_v3_resolved": false,
+      "oracle_resolved": false
+    },
+    {
+      "instance_id": "pylint-dev__pylint-4551",
+      "repo": "pylint-dev/pylint",
+      "version": "2.9",
+      "difficulty": "1-4 hours",
+      "pass1_resolved": false,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": "mr_plan2v2_B",
+      "s5_v3_resolved": false,
+      "oracle_resolved": false
+    },
+    {
+      "instance_id": "psf__requests-5414",
+      "repo": "psf/requests",
+      "version": "2.26",
+      "difficulty": "<15 min fix",
+      "pass1_resolved": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": null,
+      "s5_v3_resolved": true,
+      "oracle_resolved": true
+    },
+    {
+      "instance_id": "psf__requests-2931",
+      "repo": "psf/requests",
+      "version": "2.9",
+      "difficulty": "15 min - 1 hour",
+      "pass1_resolved": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": null,
+      "s5_v3_resolved": true,
+      "oracle_resolved": true
+    },
+    {
+      "instance_id": "psf__requests-1142",
+      "repo": "psf/requests",
+      "version": "1.1",
+      "difficulty": "<15 min fix",
+      "pass1_resolved": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_B_resolved": false,
+      "s5_v3_picked": null,
+      "s5_v3_resolved": true,
+      "oracle_resolved": true
+    }
+  ]
+}

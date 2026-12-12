@@ -1,0 +1,1215 @@
+{
+  "runtime": {
+    "daily_env_target": "/home/asens/.gemini/antigravity/scratch/inkling2-baki-starter-kit/config/v20_profile_96k_b2048_ub1024_default.env",
+    "llama_cpp_commit": "710d266063b553a2fea179f54909605e5cadd0cd",
+    "server_bin": "candidates/cand22_v20_wave4_fusions_gfx1201/bin/llama-server"
+  },
+  "dataset": {
+    "name": "SWE-bench Verified Stratified n=100 (m50 + disjoint holdout50, zero leakage)",
+    "total": 100,
+    "pass1_resolved": 64,
+    "pass1_misses": 36,
+    "v19_hard20_floor_count": 20,
+    "v19_hard20_ids": [
+      "django__django-14315",
+      "sympy__sympy-20916",
+      "sympy__sympy-20428",
+      "sympy__sympy-20438",
+      "sympy__sympy-21596",
+      "sympy__sympy-21612",
+      "sympy__sympy-21930",
+      "sympy__sympy-22080",
+      "sphinx-doc__sphinx-10673",
+      "sympy__sympy-18199",
+      "sympy__sympy-19040",
+      "django__django-16502",
+      "django__django-16631",
+      "django__django-16667",
+      "django__django-15957",
+      "django__django-16950",
+      "django__django-16263",
+      "django__django-15629",
+      "django__django-16256",
+      "django__django-14725"
+    ]
+  },
+  "single_arms": {
+    "plan2v2_A": {
+      "overall": {
+        "resolved": 71,
+        "total": 100,
+        "rate_pct": 71.0,
+        "wilson_95_ci_pct": [
+          61.46,
+          78.99
+        ]
+      },
+      "m50": {
+        "resolved": 35,
+        "total": 50,
+        "rate_pct": 70.0,
+        "wilson_95_ci_pct": [
+          56.25,
+          80.9
+        ]
+      },
+      "holdout50": {
+        "resolved": 36,
+        "total": 50,
+        "rate_pct": 72.0,
+        "wilson_95_ci_pct": [
+          58.33,
+          82.53
+        ]
+      },
+      "rescues_of_36": 7,
+      "episodes": 36,
+      "empty_patch_count": 5,
+      "stage1_verified_repro_count": 27,
+      "stage1_fallback_s4_count": 0,
+      "forced35_triggered_count": 14,
+      "forced40_triggered_count": 10,
+      "total_energy_kj": 1740.73
+    },
+    "plan2v2_B": {
+      "overall": {
+        "resolved": 69,
+        "total": 100,
+        "rate_pct": 69.0,
+        "wilson_95_ci_pct": [
+          59.37,
+          77.22
+        ]
+      },
+      "m50": {
+        "resolved": 35,
+        "total": 50,
+        "rate_pct": 70.0,
+        "wilson_95_ci_pct": [
+          56.25,
+          80.9
+        ]
+      },
+      "holdout50": {
+        "resolved": 34,
+        "total": 50,
+        "rate_pct": 68.0,
+        "wilson_95_ci_pct": [
+          54.19,
+          79.24
+        ]
+      },
+      "rescues_of_36": 5,
+      "episodes": 36,
+      "empty_patch_count": 6,
+      "stage1_verified_repro_count": 23,
+      "stage1_fallback_s4_count": 0,
+      "forced35_triggered_count": 17,
+      "forced40_triggered_count": 10,
+      "total_energy_kj": 1797.78
+    },
+    "udq3kxl_A": {
+      "overall": {
+        "resolved": 64,
+        "total": 100,
+        "rate_pct": 64.0,
+        "wilson_95_ci_pct": [
+          54.24,
+          72.73
+        ]
+      },
+      "m50": {
+        "resolved": 31,
+        "total": 50,
+        "rate_pct": 62.0,
+        "wilson_95_ci_pct": [
+          48.15,
+          74.14
+        ]
+      },
+      "holdout50": {
+        "resolved": 33,
+        "total": 50,
+        "rate_pct": 66.0,
+        "wilson_95_ci_pct": [
+          52.15,
+          77.56
+        ]
+      },
+      "rescues_of_36": 0,
+      "episodes": 20,
+      "empty_patch_count": 5,
+      "stage1_verified_repro_count": 14,
+      "stage1_fallback_s4_count": 0,
+      "forced35_triggered_count": 9,
+      "forced40_triggered_count": 7,
+      "total_energy_kj": 1601.09
+    },
+    "v19_plan2_A": {
+      "overall": {
+        "resolved": 69,
+        "total": 100,
+        "rate_pct": 69.0,
+        "wilson_95_ci_pct": [
+          59.37,
+          77.22
+        ]
+      },
+      "m50": {
+        "resolved": 34,
+        "total": 50,
+        "rate_pct": 68.0,
+        "wilson_95_ci_pct": [
+          54.19,
+          79.24
+        ]
+      },
+      "holdout50": {
+        "resolved": 35,
+        "total": 50,
+        "rate_pct": 70.0,
+        "wilson_95_ci_pct": [
+          56.25,
+          80.9
+        ]
+      },
+      "rescues_of_36": 5,
+      "episodes": 36,
+      "empty_patch_count": 15,
+      "stage1_verified_repro_count": 22,
+      "stage1_fallback_s4_count": 0,
+      "forced35_triggered_count": 0,
+      "forced40_triggered_count": 0,
+      "total_energy_kj": 1645.31
+    },
+    "v19_plan2_B": {
+      "overall": {
+        "resolved": 68,
+        "total": 100,
+        "rate_pct": 68.0,
+        "wilson_95_ci_pct": [
+          58.34,
+          76.33
+        ]
+      },
+      "m50": {
+        "resolved": 34,
+        "total": 50,
+        "rate_pct": 68.0,
+        "wilson_95_ci_pct": [
+          54.19,
+          79.24
+        ]
+      },
+      "holdout50": {
+        "resolved": 34,
+        "total": 50,
+        "rate_pct": 68.0,
+        "wilson_95_ci_pct": [
+          54.19,
+          79.24
+        ]
+      },
+      "rescues_of_36": 4,
+      "episodes": 36,
+      "empty_patch_count": 15,
+      "stage1_verified_repro_count": 19,
+      "stage1_fallback_s4_count": 0,
+      "forced35_triggered_count": 0,
+      "forced40_triggered_count": 0,
+      "total_energy_kj": 1605.25
+    }
+  },
+  "selector_evaluations": {
+    "v19_pool_s5_v2_baseline": {
+      "pool": "v18BCD_v19plan2",
+      "selector": "s5_select_v2",
+      "overall": {
+        "resolved": 75,
+        "total": 100,
+        "rate_pct": 75.0,
+        "wilson_95_ci_pct": [
+          65.7,
+          82.45
+        ]
+      },
+      "m50": {
+        "resolved": 37,
+        "total": 50,
+        "rate_pct": 74.0,
+        "wilson_95_ci_pct": [
+          60.45,
+          84.13
+        ]
+      },
+      "holdout50": {
+        "resolved": 38,
+        "total": 50,
+        "rate_pct": 76.0,
+        "wilson_95_ci_pct": [
+          62.59,
+          85.7
+        ]
+      },
+      "rescues_of_36": 11,
+      "oracle_rescues_of_36": 15,
+      "oracle_overall": {
+        "resolved": 79,
+        "total": 100,
+        "rate_pct": 79.0,
+        "wilson_95_ci_pct": [
+          70.02,
+          85.83
+        ]
+      },
+      "selection_efficiency_pct": 73.33,
+      "diff_synth_triggered": 0,
+      "diff_synth_valid": 0,
+      "diff_synth_changed_winner": 0,
+      "diff_synth_energy_kj": 0.0,
+      "hard20_broken": [],
+      "hard20_oracle": []
+    },
+    "v19_pool_s5_v3_diffsynth": {
+      "pool": "v18BCD_v19plan2",
+      "selector": "s5_select_v3",
+      "overall": {
+        "resolved": 75,
+        "total": 100,
+        "rate_pct": 75.0,
+        "wilson_95_ci_pct": [
+          65.7,
+          82.45
+        ]
+      },
+      "m50": {
+        "resolved": 37,
+        "total": 50,
+        "rate_pct": 74.0,
+        "wilson_95_ci_pct": [
+          60.45,
+          84.13
+        ]
+      },
+      "holdout50": {
+        "resolved": 38,
+        "total": 50,
+        "rate_pct": 76.0,
+        "wilson_95_ci_pct": [
+          62.59,
+          85.7
+        ]
+      },
+      "rescues_of_36": 11,
+      "oracle_rescues_of_36": 15,
+      "oracle_overall": {
+        "resolved": 79,
+        "total": 100,
+        "rate_pct": 79.0,
+        "wilson_95_ci_pct": [
+          70.02,
+          85.83
+        ]
+      },
+      "selection_efficiency_pct": 73.33,
+      "diff_synth_triggered": 18,
+      "diff_synth_valid": 2,
+      "diff_synth_changed_winner": 1,
+      "diff_synth_energy_kj": 92.29,
+      "hard20_broken": [],
+      "hard20_oracle": []
+    },
+    "v20_plan2v2_AB_s5_v2": {
+      "pool": "v20_plan2v2_AB",
+      "selector": "s5_select_v2",
+      "overall": {
+        "resolved": 73,
+        "total": 100,
+        "rate_pct": 73.0,
+        "wilson_95_ci_pct": [
+          63.57,
+          80.73
+        ]
+      },
+      "m50": {
+        "resolved": 36,
+        "total": 50,
+        "rate_pct": 72.0,
+        "wilson_95_ci_pct": [
+          58.33,
+          82.53
+        ]
+      },
+      "holdout50": {
+        "resolved": 37,
+        "total": 50,
+        "rate_pct": 74.0,
+        "wilson_95_ci_pct": [
+          60.45,
+          84.13
+        ]
+      },
+      "rescues_of_36": 9,
+      "oracle_rescues_of_36": 10,
+      "oracle_overall": {
+        "resolved": 74,
+        "total": 100,
+        "rate_pct": 74.0,
+        "wilson_95_ci_pct": [
+          64.63,
+          81.6
+        ]
+      },
+      "selection_efficiency_pct": 90.0,
+      "diff_synth_triggered": 0,
+      "diff_synth_valid": 0,
+      "diff_synth_changed_winner": 0,
+      "diff_synth_energy_kj": 0.0,
+      "hard20_broken": [
+        "django__django-14725"
+      ],
+      "hard20_oracle": [
+        "django__django-14725"
+      ]
+    },
+    "v20_plan2v2_AB_s5_v3": {
+      "pool": "v20_plan2v2_AB",
+      "selector": "s5_select_v3",
+      "overall": {
+        "resolved": 73,
+        "total": 100,
+        "rate_pct": 73.0,
+        "wilson_95_ci_pct": [
+          63.57,
+          80.73
+        ]
+      },
+      "m50": {
+        "resolved": 36,
+        "total": 50,
+        "rate_pct": 72.0,
+        "wilson_95_ci_pct": [
+          58.33,
+          82.53
+        ]
+      },
+      "holdout50": {
+        "resolved": 37,
+        "total": 50,
+        "rate_pct": 74.0,
+        "wilson_95_ci_pct": [
+          60.45,
+          84.13
+        ]
+      },
+      "rescues_of_36": 9,
+      "oracle_rescues_of_36": 10,
+      "oracle_overall": {
+        "resolved": 74,
+        "total": 100,
+        "rate_pct": 74.0,
+        "wilson_95_ci_pct": [
+          64.63,
+          81.6
+        ]
+      },
+      "selection_efficiency_pct": 90.0,
+      "diff_synth_triggered": 16,
+      "diff_synth_valid": 4,
+      "diff_synth_changed_winner": 1,
+      "diff_synth_energy_kj": 99.04,
+      "hard20_broken": [
+        "django__django-14725"
+      ],
+      "hard20_oracle": [
+        "django__django-14725"
+      ],
+      "kj_per_solve": 74.2
+    },
+    "pooled_all_s5_v2": {
+      "pool": "pooled_v18BCD_v19plan2_v20plan2v2",
+      "selector": "s5_select_v2",
+      "overall": {
+        "resolved": 73,
+        "total": 100,
+        "rate_pct": 73.0,
+        "wilson_95_ci_pct": [
+          63.57,
+          80.73
+        ]
+      },
+      "m50": {
+        "resolved": 36,
+        "total": 50,
+        "rate_pct": 72.0,
+        "wilson_95_ci_pct": [
+          58.33,
+          82.53
+        ]
+      },
+      "holdout50": {
+        "resolved": 37,
+        "total": 50,
+        "rate_pct": 74.0,
+        "wilson_95_ci_pct": [
+          60.45,
+          84.13
+        ]
+      },
+      "rescues_of_36": 9,
+      "oracle_rescues_of_36": 16,
+      "oracle_overall": {
+        "resolved": 80,
+        "total": 100,
+        "rate_pct": 80.0,
+        "wilson_95_ci_pct": [
+          71.12,
+          86.66
+        ]
+      },
+      "selection_efficiency_pct": 56.25,
+      "diff_synth_triggered": 0,
+      "diff_synth_valid": 0,
+      "diff_synth_changed_winner": 0,
+      "diff_synth_energy_kj": 0.0,
+      "hard20_broken": [],
+      "hard20_oracle": [
+        "django__django-14725"
+      ]
+    },
+    "pooled_all_s5_v3": {
+      "pool": "pooled_v18BCD_v19plan2_v20plan2v2",
+      "selector": "s5_select_v3",
+      "overall": {
+        "resolved": 73,
+        "total": 100,
+        "rate_pct": 73.0,
+        "wilson_95_ci_pct": [
+          63.57,
+          80.73
+        ]
+      },
+      "m50": {
+        "resolved": 36,
+        "total": 50,
+        "rate_pct": 72.0,
+        "wilson_95_ci_pct": [
+          58.33,
+          82.53
+        ]
+      },
+      "holdout50": {
+        "resolved": 37,
+        "total": 50,
+        "rate_pct": 74.0,
+        "wilson_95_ci_pct": [
+          60.45,
+          84.13
+        ]
+      },
+      "rescues_of_36": 9,
+      "oracle_rescues_of_36": 16,
+      "oracle_overall": {
+        "resolved": 80,
+        "total": 100,
+        "rate_pct": 80.0,
+        "wilson_95_ci_pct": [
+          71.12,
+          86.66
+        ]
+      },
+      "selection_efficiency_pct": 56.25,
+      "diff_synth_triggered": 23,
+      "diff_synth_valid": 4,
+      "diff_synth_changed_winner": 0,
+      "diff_synth_energy_kj": 118.17,
+      "hard20_broken": [],
+      "hard20_oracle": [
+        "django__django-14725"
+      ],
+      "kj_per_solve": 193.41
+    }
+  },
+  "paired_mcnemar": {
+    "v19_pool_v3_vs_v19_pool_v2_75": {
+      "n": 100,
+      "base_resolved": 75,
+      "cand_resolved": 75,
+      "delta_pp": 0.0,
+      "both_pass": 75,
+      "cand_only_wins": 0,
+      "base_only_wins": 0,
+      "both_fail": 25,
+      "mcnemar_exact_p": 1.0
+    },
+    "v20_plan2v2_AB_v3_vs_v17_74": {
+      "n": 100,
+      "base_resolved": 74,
+      "cand_resolved": 73,
+      "delta_pp": -1.0,
+      "both_pass": 70,
+      "cand_only_wins": 3,
+      "base_only_wins": 4,
+      "both_fail": 23,
+      "mcnemar_exact_p": 1.0
+    },
+    "v20_plan2v2_AB_v3_vs_v19_75": {
+      "n": 100,
+      "base_resolved": 75,
+      "cand_resolved": 73,
+      "delta_pp": -2.0,
+      "both_pass": 71,
+      "cand_only_wins": 2,
+      "base_only_wins": 4,
+      "both_fail": 23,
+      "mcnemar_exact_p": 0.6875
+    },
+    "pooled_all_v3_vs_v17_74": {
+      "n": 100,
+      "base_resolved": 74,
+      "cand_resolved": 73,
+      "delta_pp": -1.0,
+      "both_pass": 71,
+      "cand_only_wins": 2,
+      "base_only_wins": 3,
+      "both_fail": 24,
+      "mcnemar_exact_p": 1.0
+    },
+    "pooled_all_v3_vs_v19_75": {
+      "n": 100,
+      "base_resolved": 75,
+      "cand_resolved": 73,
+      "delta_pp": -2.0,
+      "both_pass": 73,
+      "cand_only_wins": 0,
+      "base_only_wins": 2,
+      "both_fail": 25,
+      "mcnemar_exact_p": 0.5
+    },
+    "pooled_all_v3_vs_pass1_64": {
+      "n": 100,
+      "base_resolved": 64,
+      "cand_resolved": 73,
+      "delta_pp": 9.0,
+      "both_pass": 64,
+      "cand_only_wins": 9,
+      "base_only_wins": 0,
+      "both_fail": 27,
+      "mcnemar_exact_p": 0.003906
+    }
+  },
+  "per_miss_36": [
+    {
+      "instance_id": "django__django-14315",
+      "split": "m50",
+      "repo": "django/django",
+      "difficulty": "<15 min fix",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 524,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 479,
+      "pooled_v3_picked": "v18_cand_B",
+      "pooled_v3_diff_triggered": false,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "django__django-14376",
+      "split": "m50",
+      "repo": "django/django",
+      "difficulty": "<15 min fix",
+      "was_hard20": false,
+      "plan2v2_A_resolved": true,
+      "plan2v2_A_patch_chars": 1540,
+      "plan2v2_B_resolved": true,
+      "plan2v2_B_patch_chars": 1502,
+      "pooled_v3_picked": "v18_cand_B",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": true,
+      "pooled_oracle_resolved": true
+    },
+    {
+      "instance_id": "django__django-15503",
+      "split": "m50",
+      "repo": "django/django",
+      "difficulty": "1-4 hours",
+      "was_hard20": false,
+      "plan2v2_A_resolved": true,
+      "plan2v2_A_patch_chars": 1716,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 1274,
+      "pooled_v3_picked": "plan2v2_A",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": true,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": true,
+      "pooled_oracle_resolved": true
+    },
+    {
+      "instance_id": "django__django-16877",
+      "split": "m50",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": false,
+      "plan2v2_A_resolved": true,
+      "plan2v2_A_patch_chars": 1599,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 1591,
+      "pooled_v3_picked": "v19_plan2_A",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": true,
+      "pooled_oracle_resolved": true
+    },
+    {
+      "instance_id": "sympy__sympy-20916",
+      "split": "m50",
+      "repo": "sympy/sympy",
+      "difficulty": "<15 min fix",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 1286,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 748,
+      "pooled_v3_picked": "udq3kxl_A",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "sympy__sympy-20428",
+      "split": "m50",
+      "repo": "sympy/sympy",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 891,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 881,
+      "pooled_v3_picked": "v19_plan2_A",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "sympy__sympy-20438",
+      "split": "m50",
+      "repo": "sympy/sympy",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 1547,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 1185,
+      "pooled_v3_picked": "plan2v2_A",
+      "pooled_v3_diff_triggered": false,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "sympy__sympy-21596",
+      "split": "m50",
+      "repo": "sympy/sympy",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 0,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 1124,
+      "pooled_v3_picked": "v18_cand_D",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "sympy__sympy-21612",
+      "split": "m50",
+      "repo": "sympy/sympy",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 907,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 0,
+      "pooled_v3_picked": "plan2v2_A",
+      "pooled_v3_diff_triggered": false,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "sympy__sympy-21930",
+      "split": "m50",
+      "repo": "sympy/sympy",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 789,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 583,
+      "pooled_v3_picked": "udq3kxl_A",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "sympy__sympy-22080",
+      "split": "m50",
+      "repo": "sympy/sympy",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 0,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 447,
+      "pooled_v3_picked": "v18_cand_C",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "sphinx-doc__sphinx-10673",
+      "split": "m50",
+      "repo": "sphinx-doc/sphinx",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 2690,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 1666,
+      "pooled_v3_picked": "v18_cand_C",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "pylint-dev__pylint-6386",
+      "split": "m50",
+      "repo": "pylint-dev/pylint",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": false,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 3606,
+      "plan2v2_B_resolved": true,
+      "plan2v2_B_patch_chars": 1514,
+      "pooled_v3_picked": "v18_cand_D",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": true,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": true
+    },
+    {
+      "instance_id": "sympy__sympy-23413",
+      "split": "m50",
+      "repo": "sympy/sympy",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": false,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 1299,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 0,
+      "pooled_v3_picked": "plan2v2_A",
+      "pooled_v3_diff_triggered": false,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": true
+    },
+    {
+      "instance_id": "sympy__sympy-18199",
+      "split": "m50",
+      "repo": "sympy/sympy",
+      "difficulty": "1-4 hours",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 550,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 701,
+      "pooled_v3_picked": "plan2v2_B",
+      "pooled_v3_diff_triggered": false,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "sympy__sympy-15349",
+      "split": "m50",
+      "repo": "sympy/sympy",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": false,
+      "plan2v2_A_resolved": true,
+      "plan2v2_A_patch_chars": 471,
+      "plan2v2_B_resolved": true,
+      "plan2v2_B_patch_chars": 471,
+      "pooled_v3_picked": "v18_cand_B",
+      "pooled_v3_diff_triggered": false,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": true,
+      "pooled_oracle_resolved": true
+    },
+    {
+      "instance_id": "sympy__sympy-15599",
+      "split": "m50",
+      "repo": "sympy/sympy",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": false,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 735,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 760,
+      "pooled_v3_picked": "v18_cand_D",
+      "pooled_v3_diff_triggered": false,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": true,
+      "pooled_oracle_resolved": true
+    },
+    {
+      "instance_id": "sympy__sympy-18698",
+      "split": "m50",
+      "repo": "sympy/sympy",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": false,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 0,
+      "plan2v2_B_resolved": true,
+      "plan2v2_B_patch_chars": 1082,
+      "pooled_v3_picked": "v18_cand_B",
+      "pooled_v3_diff_triggered": false,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": true
+    },
+    {
+      "instance_id": "sympy__sympy-19040",
+      "split": "m50",
+      "repo": "sympy/sympy",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 0,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 910,
+      "pooled_v3_picked": "plan2v2_B",
+      "pooled_v3_diff_triggered": false,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "sympy__sympy-19495",
+      "split": "holdout50",
+      "repo": "sympy/sympy",
+      "difficulty": "<15 min fix",
+      "was_hard20": false,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 1073,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 631,
+      "pooled_v3_picked": "plan2v2_B",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": true
+    },
+    {
+      "instance_id": "django__django-16454",
+      "split": "holdout50",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": false,
+      "plan2v2_A_resolved": true,
+      "plan2v2_A_patch_chars": 1469,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 1845,
+      "pooled_v3_picked": "v18_cand_D",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": true,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": true,
+      "pooled_oracle_resolved": true
+    },
+    {
+      "instance_id": "django__django-16642",
+      "split": "holdout50",
+      "repo": "django/django",
+      "difficulty": "<15 min fix",
+      "was_hard20": false,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 629,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 629,
+      "pooled_v3_picked": "v19_plan2_B",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": true
+    },
+    {
+      "instance_id": "django__django-16502",
+      "split": "holdout50",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 1124,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 1080,
+      "pooled_v3_picked": "plan2v2_B",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "django__django-16631",
+      "split": "holdout50",
+      "repo": "django/django",
+      "difficulty": "1-4 hours",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 3326,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 0,
+      "pooled_v3_picked": "v19_plan2_B",
+      "pooled_v3_diff_triggered": false,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "django__django-16667",
+      "split": "holdout50",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 629,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 629,
+      "pooled_v3_picked": "v18_cand_B",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "django__django-15957",
+      "split": "holdout50",
+      "repo": "django/django",
+      "difficulty": "1-4 hours",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 5894,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 3684,
+      "pooled_v3_picked": "plan2v2_A",
+      "pooled_v3_diff_triggered": false,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "django__django-16950",
+      "split": "holdout50",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 1270,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 0,
+      "pooled_v3_picked": "plan2v2_A",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "django__django-17084",
+      "split": "holdout50",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": false,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 517,
+      "plan2v2_B_resolved": true,
+      "plan2v2_B_patch_chars": 1030,
+      "pooled_v3_picked": "v18_cand_D",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": true,
+      "pooled_oracle_resolved": true
+    },
+    {
+      "instance_id": "django__django-16263",
+      "split": "holdout50",
+      "repo": "django/django",
+      "difficulty": "1-4 hours",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 0,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 0,
+      "pooled_v3_picked": "v18_cand_C",
+      "pooled_v3_diff_triggered": false,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "django__django-15732",
+      "split": "holdout50",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": false,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 467,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 526,
+      "pooled_v3_picked": "v18_cand_B",
+      "pooled_v3_diff_triggered": false,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": true,
+      "pooled_oracle_resolved": true
+    },
+    {
+      "instance_id": "django__django-15916",
+      "split": "holdout50",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": false,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 642,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 630,
+      "pooled_v3_picked": "v18_cand_B",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": true,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": true
+    },
+    {
+      "instance_id": "django__django-15973",
+      "split": "holdout50",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": false,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 1469,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 1431,
+      "pooled_v3_picked": "plan2v2_A",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "django__django-16032",
+      "split": "holdout50",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": false,
+      "plan2v2_A_resolved": true,
+      "plan2v2_A_patch_chars": 894,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 0,
+      "pooled_v3_picked": "v18_cand_B",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": true,
+      "pooled_oracle_resolved": true
+    },
+    {
+      "instance_id": "django__django-15629",
+      "split": "holdout50",
+      "repo": "django/django",
+      "difficulty": "1-4 hours",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 814,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 962,
+      "pooled_v3_picked": "v18_cand_C",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "django__django-16256",
+      "split": "holdout50",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": true,
+      "plan2v2_A_resolved": false,
+      "plan2v2_A_patch_chars": 5277,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 3588,
+      "pooled_v3_picked": "v19_plan2_B",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": false
+    },
+    {
+      "instance_id": "django__django-14725",
+      "split": "holdout50",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "was_hard20": true,
+      "plan2v2_A_resolved": true,
+      "plan2v2_A_patch_chars": 7386,
+      "plan2v2_B_resolved": false,
+      "plan2v2_B_patch_chars": 4378,
+      "pooled_v3_picked": "udq3kxl_A",
+      "pooled_v3_diff_triggered": true,
+      "pooled_v3_diff_valid": false,
+      "pooled_v3_diff_changed": false,
+      "pooled_v3_resolved": false,
+      "pooled_oracle_resolved": true
+    }
+  ]
+}

@@ -1,0 +1,460 @@
+From c899de0d9ae8f9beee1585a6868aeb1732e14741 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Fri, 11 Dec 2026 14:23:05 -0500
+Subject: [PATCH 3/5] ggml-cuda: fuse topk_moe(128, sigmoid) into
+ quantize_mmq_few_wmma_id_q8_1 (20c-3)
+
+---
+ ggml/src/ggml-cuda/fusion.cu    |  59 +++++++
+ ggml/src/ggml-cuda/mmq-few.cu   |  28 +++-
+ ggml/src/ggml-cuda/mmq-few.cuh  |   5 +
+ ggml/src/ggml-cuda/quantize.cu  | 270 ++++++++++++++++++++++++++++++++
+ ggml/src/ggml-cuda/quantize.cuh |  18 +++
+ 5 files changed, 376 insertions(+), 4 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 7bab26857..ff50fc70f 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -4677,6 +4677,65 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+                 if (ggml_can_fuse_subgraph(cgraph, i, ops.size(), ops.data(), out_nodes, 2) &&
+                         ggml_cuda_should_use_topk_moe(node, logits, weights, ids) &&
+                         ggml_cuda_check_fusion_memory_ranges(cgraph, i, ops.size(), out_nodes, 2, /*is_topk_moe=*/true)) {
++                    // Phase 20c-3: Try chaining immediately following MUL_MAT_ID (WMMA few-row MMQ) with fused topk_moe+quantize
++                    static const bool topk_mmq_few_disabled = []() {
++                        const char * e = getenv("GGML_CUDA_TOPK_MMQ_FEW_DISABLE");
++                        return e != nullptr && e[0] != 0 && atoi(e) != 0;
++                    }();
++                    if (!topk_mmq_few_disabled &&
++                        ggml_cuda_info().devices[cuda_ctx->device].warp_size == 32 &&
++                        args.sigmoid && !args.sqrt_softplus && !args.delayed_softmax && args.n_groups == 0 &&
++                        logits->ne[0] == 128 && logits->ne[1] >= 1 && logits->ne[1] <= 8 &&
++                        ids->ne[0] >= 1 && ids->ne[0] <= 16 && ids->ne[1] == logits->ne[1] &&
++                        (int) (ids->nb[1] / ids->nb[0]) == 128 &&
++                        !ggml_cuda_tensors_overlap(logits, ids) &&
++                        !ggml_cuda_tensors_overlap(logits, weights) &&
++                        (!bias || (!ggml_cuda_tensors_overlap(bias, ids) && !ggml_cuda_tensors_overlap(bias, weights)))) {
++                        int m_idx = i + (int) ops.size();
++                        while (m_idx < cgraph->n_nodes &&
++                               (cgraph->nodes[m_idx]->op == GGML_OP_RESHAPE || cgraph->nodes[m_idx]->op == GGML_OP_VIEW ||
++                                cgraph->nodes[m_idx]->op == GGML_OP_PERMUTE || cgraph->nodes[m_idx]->op == GGML_OP_TRANSPOSE)) {
++                            ++m_idx;
++                        }
++                        if (m_idx < cgraph->n_nodes && cgraph->nodes[m_idx]->op == GGML_OP_MUL_MAT_ID) {
++                            ggml_tensor * mm_id = cgraph->nodes[m_idx];
++                            ggml_tensor remapped_m;
++                            ggml_tensor remapped_m_srcs[GGML_MAX_SRC];
++                            ggml_tensor * exec_m = ggml_cuda_planar_depth_mix_remap_node(mm_id, remapped_m, remapped_m_srcs) ? &remapped_m : mm_id;
++                            const ggml_tensor * m_src0 = exec_m->src[0];
++                            const ggml_tensor * m_src1 = exec_m->src[1];
++                            const ggml_tensor * m_ids  = exec_m->src[2];
++                            if (m_src0 && m_src1 && m_ids &&
++                                m_src0->ne[2] == 128 &&
++                                m_ids->type == GGML_TYPE_I32 && m_ids->data == ids->data &&
++                                m_ids->ne[0] == ids->ne[0] && m_ids->ne[1] == ids->ne[1] && m_ids->nb[1] == ids->nb[1] &&
++                                ggml_get_src_scale(mm_id, 0) == nullptr &&
++                                !ggml_cuda_tensors_overlap(m_src1, ids) &&
++                                !ggml_cuda_tensors_overlap(m_src1, weights) &&
++                                !ggml_cuda_tensors_overlap(mm_id, ids) &&
++                                !ggml_cuda_tensors_overlap(mm_id, weights) &&
++                                !ggml_cuda_tensors_overlap(mm_id, logits) &&
++                                (!bias || !ggml_cuda_tensors_overlap(mm_id, bias))) {
++                                ggml_cuda_topk_moe_quant_params tp = {};
++                                tp.logits    = (const float *) logits->data;
++                                tp.bias      = bias ? (const float *) bias->data : nullptr;
++                                tp.weights   = (float *) weights->data;
++                                tp.ids       = (int32_t *) ids->data;
++                                tp.with_norm = args.norm;
++                                tp.clamp_val = -INFINITY;
++                                tp.norm_bias = 0.0f;
++                                if (denom && denom->op == GGML_OP_SCALE) {
++                                    tp.norm_bias = ggml_get_op_params_f32(denom, 1);
++                                } else if (denom) {
++                                    tp.clamp_val = ggml_get_op_params_f32(denom, 0);
++                                }
++                                tp.scale_val = scale ? ggml_get_op_params_f32(scale, 0) : 1.0f;
++                                if (ggml_cuda_mul_mat_q_few_topk_moe(*cuda_ctx, m_src0, m_src1, m_ids, mm_id, tp)) {
++                                    return m_idx - i;
++                                }
++                            }
++                        }
++                    }
+                     ggml_cuda_op_topk_moe(*cuda_ctx, logits, weights, ids, denom, scale, bias, args);
+                     return ops.size() - 1;
+                 }
+diff --git a/ggml/src/ggml-cuda/mmq-few.cu b/ggml/src/ggml-cuda/mmq-few.cu
+index dabad2b6d..e3c9b3d31 100644
+--- a/ggml/src/ggml-cuda/mmq-few.cu
++++ b/ggml/src/ggml-cuda/mmq-few.cu
+@@ -2222,7 +2222,7 @@ static bool mmq_few_use_wmma(const int cc) {
+     return GGML_CUDA_CC_IS_RDNA3(cc) || GGML_CUDA_CC_IS_RDNA4(cc);
+ }
+ 
+-static void ggml_cuda_mul_mat_q_few_wmma(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst) {
++static void ggml_cuda_mul_mat_q_few_wmma(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst, const ggml_cuda_topk_moe_quant_params * topk = nullptr) {
+     GGML_TENSOR_BINARY_OP_LOCALS;
+ 
+     cudaStream_t stream = ctx.stream();
+@@ -2249,9 +2249,15 @@ static void ggml_cuda_mul_mat_q_few_wmma(ggml_backend_cuda_context & ctx, const
+         pairs.alloc(int64_t(npairs_max)*MMQ_FEW_WMMA_PAIR_INTS);
+         src1_q.alloc(int64_t(npairs_max)*nunits*MMQ_FEW_WMMA_Q8_1_INT4);
+         src1_q_ptr = src1_q.get();
+-        quantize_mmq_few_wmma_id_q8_1_cuda(src1->data, src1->type, (const int32_t *) ids->data, src1_q_ptr, pairs.get(), mmq_few_ds_layout(src0->type),
+-            ne00, nb11/nb10, nb12/nb10, ne11, ne02, n_expert_used, n_tokens, ids->nb[1]/sizeof(int32_t), npairs_max,
+-            (float *) dst->data, ne0, nb2/sizeof(float), nb1/sizeof(float), stream);
++        if (topk != nullptr) {
++            quantize_topk_moe_mmq_few_wmma_id_q8_1_cuda(src1->data, src1->type, *topk, src1_q_ptr, pairs.get(), mmq_few_ds_layout(src0->type),
++                ne00, nb11/nb10, nb12/nb10, ne11, ne02, n_expert_used, n_tokens, ids->nb[1]/sizeof(int32_t), npairs_max,
++                (float *) dst->data, ne0, nb2/sizeof(float), nb1/sizeof(float), stream);
++        } else {
++            quantize_mmq_few_wmma_id_q8_1_cuda(src1->data, src1->type, (const int32_t *) ids->data, src1_q_ptr, pairs.get(), mmq_few_ds_layout(src0->type),
++                ne00, nb11/nb10, nb12/nb10, ne11, ne02, n_expert_used, n_tokens, ids->nb[1]/sizeof(int32_t), npairs_max,
++                (float *) dst->data, ne0, nb2/sizeof(float), nb1/sizeof(float), stream);
++        }
+     } else {
+         GGML_ASSERT(ne11 <= MMQ_FEW_WMMA_NCOLS);
+         GGML_ASSERT(ne12 % ne02 == 0 && ne13 % ne03 == 0);
+@@ -2579,3 +2585,17 @@ bool ggml_cuda_should_use_mmq_few(const ggml_tensor * src0, const ggml_tensor *
+ }
+ 
+ #endif // !defined(GGML_USE_MUSA)
++
++bool ggml_cuda_mul_mat_q_few_topk_moe(
++        ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1,
++        const ggml_tensor * ids, ggml_tensor * dst, const ggml_cuda_topk_moe_quant_params & topk) {
++    const int cc = ggml_cuda_info().devices[ctx.device].cc;
++    if (!mmq_few_use_wmma(cc) || src1->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32) {
++        return false;
++    }
++    if (!ggml_cuda_should_use_mmq_few(src0, src1, ids, dst, cc)) {
++        return false;
++    }
++    ggml_cuda_mul_mat_q_few_wmma(ctx, src0, src1, ids, dst, &topk);
++    return true;
++}
+diff --git a/ggml/src/ggml-cuda/mmq-few.cuh b/ggml/src/ggml-cuda/mmq-few.cuh
+index 8a1a4db8f..0f110a61a 100644
+--- a/ggml/src/ggml-cuda/mmq-few.cuh
++++ b/ggml/src/ggml-cuda/mmq-few.cuh
+@@ -8,3 +8,8 @@ bool ggml_cuda_should_use_mmq_few(const ggml_tensor * src0, const ggml_tensor *
+ // fusion: only the scalar weight scale of an NVFP4 or F8_E4M3 src0 (x_scale) and the requested src1 precision of the MUL_MAT, applied in the write-back.
+ void ggml_cuda_mul_mat_q_few(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
+         const ggml_cuda_mm_fusion_args_host * fusion = nullptr);
++
++struct ggml_cuda_topk_moe_quant_params;
++bool ggml_cuda_mul_mat_q_few_topk_moe(
++        ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1,
++        const ggml_tensor * ids, ggml_tensor * dst, const ggml_cuda_topk_moe_quant_params & topk);
+diff --git a/ggml/src/ggml-cuda/quantize.cu b/ggml/src/ggml-cuda/quantize.cu
+index 79f9070fc..d0fb56f39 100644
+--- a/ggml/src/ggml-cuda/quantize.cu
++++ b/ggml/src/ggml-cuda/quantize.cu
+@@ -1158,6 +1158,276 @@ void quantize_mmq_few_wmma_id_q8_1_cuda(
+     });
+ }
+ 
++// Phase 20c-3: Fused topk_moe(128, sigmoid) + quantize_mmq_few_wmma_id_q8_1
++// Eliminates topk_moe_cuda<128, has_bias> dispatch on all WMMA MoE layers (bit-exact with topk_moe_cuda).
++template <mmq_q8_1_ds_layout ds_layout, bool has_bias>
++static __launch_bounds__(256, 2) __global__ void quantize_topk_moe_mmq_few_wmma_id_q8_1(
++        const float * __restrict__ x_ptr,
++        const float * __restrict__ logits_ptr,
++        const float * __restrict__ bias_ptr,
++        float * __restrict__ weights_out,
++        int32_t * __restrict__ ids_out,
++        const bool with_norm, const float clamp_val, const float norm_bias, const float scale_val,
++        void * __restrict__ vy_ptr, int * __restrict__ pairs,
++        const int64_t ne00, const int64_t s11, const int64_t s12, const int ne11,
++        const int n_expert_used, const int n_tokens, const int64_t si1, const int npairs_max,
++        float * dst, const int nrows_dst, const int64_t stride_channel_dst, const int64_t stride_col_dst) {
++    constexpr int n_experts = 128;
++    constexpr int warp_size = 32;
++    constexpr int experts_per_thread = n_experts / warp_size; // 4
++    constexpr int ncols_grp = MMQ_FEW_WMMA_NCOLS;
++    constexpr int pair_ints = MMQ_FEW_WMMA_PAIR_INTS;
++    constexpr int q8_1_int4 = MMQ_FEW_WMMA_Q8_1_INT4;
++
++    __shared__ unsigned int tokens[n_experts];
++    __shared__ int          pair0[n_experts + 1];
++    __shared__ int          s_ids[8 * 16];
++
++    ggml_cuda_pdl_lc();
++    const float * GGML_CUDA_RESTRICT x  = x_ptr;
++    int4        * GGML_CUDA_RESTRICT vy = (int4 *) vy_ptr;
++    ggml_cuda_pdl_sync();
++
++    const int tid  = threadIdx.x;
++    const int lane = tid & 31;
++    const int warp = tid >> 5; // 0..7 (8 warps = max n_tokens)
++    const bool is_writer = (blockIdx.x == 0 && blockIdx.y == 0);
++
++    if (tid < n_experts) {
++        tokens[tid] = 0;
++    }
++
++    if (warp < n_tokens) {
++        const float * row_logits = logits_ptr + (int64_t) n_experts * warp;
++        float wt[experts_per_thread];
++#pragma unroll
++        for (int i = 0; i < experts_per_thread; ++i) {
++            const float v = row_logits[i * warp_size + lane];
++            const float s = 1.f / (1.f + expf(-v));
++            wt[i] = __isnanf(s) ? -FLT_MAX : s;
++        }
++
++        [[maybe_unused]] float selection_wt[has_bias ? experts_per_thread : 1];
++        if constexpr (has_bias) {
++#pragma unroll
++            for (int i = 0; i < experts_per_thread; ++i) {
++                const float sv = wt[i] + bias_ptr[i * warp_size + lane];
++                selection_wt[i] = __isnanf(sv) ? -FLT_MAX : sv;
++            }
++        }
++
++        float wt_sum = 0.f;
++        float output_weights[experts_per_thread];
++#pragma unroll
++        for (int i = 0; i < experts_per_thread; ++i) {
++            output_weights[i] = 0.f;
++        }
++
++        for (int k = 0; k < n_expert_used; ++k) {
++            float max_val    = wt[0];
++            int   max_expert = lane;
++
++            if constexpr (has_bias) {
++                float max_val_s = selection_wt[0];
++#pragma unroll
++                for (int i = 1; i < experts_per_thread; ++i) {
++                    const int expert = lane + i * warp_size;
++                    if (selection_wt[i] > max_val_s) {
++                        max_val    = wt[i];
++                        max_val_s  = selection_wt[i];
++                        max_expert = expert;
++                    }
++                }
++#pragma unroll
++                for (int mask = warp_size / 2; mask > 0; mask /= 2) {
++                    const float val    = ggml_cuda_shfl_xor(max_val, mask, warp_size);
++                    const float val_s  = ggml_cuda_shfl_xor(max_val_s, mask, warp_size);
++                    const int   expert = ggml_cuda_shfl_xor(max_expert, mask, warp_size);
++                    if (val_s > max_val_s || (val_s == max_val_s && expert < max_expert)) {
++                        max_val    = val;
++                        max_val_s  = val_s;
++                        max_expert = expert;
++                    }
++                }
++                if ((max_expert & (warp_size - 1)) == lane) {
++                    selection_wt[max_expert / warp_size] = -INFINITY;
++                }
++            } else {
++#pragma unroll
++                for (int i = 1; i < experts_per_thread; ++i) {
++                    const int expert = lane + i * warp_size;
++                    if (wt[i] > max_val) {
++                        max_val    = wt[i];
++                        max_expert = expert;
++                    }
++                }
++#pragma unroll
++                for (int mask = warp_size / 2; mask > 0; mask /= 2) {
++                    const float val    = ggml_cuda_shfl_xor(max_val, mask, warp_size);
++                    const int   expert = ggml_cuda_shfl_xor(max_expert, mask, warp_size);
++                    if (val > max_val || (val == max_val && expert < max_expert)) {
++                        max_val    = val;
++                        max_expert = expert;
++                    }
++                }
++                if ((max_expert & (warp_size - 1)) == lane) {
++                    wt[max_expert / warp_size] = -INFINITY;
++                }
++            }
++
++            if ((k & (warp_size - 1)) == lane) {
++                output_weights[k / warp_size] = max_val;
++            }
++            if ((max_expert & (warp_size - 1)) == lane) {
++                s_ids[warp * n_expert_used + k] = max_expert;
++                if (is_writer) {
++                    ids_out[(int64_t) warp * si1 + k] = max_expert;
++                }
++                if (with_norm) {
++                    wt_sum += max_val;
++                }
++            }
++        }
++
++        if (is_writer) {
++            if (with_norm) {
++                wt_sum = warp_reduce_sum<warp_size>(wt_sum);
++                wt_sum = fmaxf(wt_sum, clamp_val) + norm_bias;
++                const float inv_sum = 1.0f / wt_sum;
++#pragma unroll
++                for (int i = 0; i < experts_per_thread; ++i) {
++                    output_weights[i] *= inv_sum;
++                }
++            }
++            float * row_weights = weights_out + (int64_t) n_expert_used * warp;
++#pragma unroll
++            for (int i = 0; i < experts_per_thread; ++i) {
++                const int idx = i * warp_size + lane;
++                if (idx < n_expert_used) {
++                    row_weights[idx] = output_weights[i] * scale_val;
++                }
++            }
++        }
++    }
++    __syncthreads();
++
++    const int nentries = gridDim.x;
++    for (int i = tid; i < nentries; i += blockDim.x) {
++        const int e = s_ids[i];
++        if (e >= 0 && e < n_experts) {
++            atomicOr(&tokens[e], 1u << (i / n_expert_used));
++        }
++    }
++    __syncthreads();
++
++    int & npairs = pair0[n_experts];
++    if (tid < warp_size) {
++        constexpr int per_lane = n_experts / warp_size; // 4
++        const int e0 = tid * per_lane;
++        const int e1 = e0 + per_lane;
++        int n = 0;
++        for (int e = e0; e < e1; ++e) {
++            n += (__popc(tokens[e]) + ncols_grp - 1) / ncols_grp;
++        }
++        int p = warp_prefix_inclusive_sum<int>(n) - n;
++        for (int e = e0; e < e1; ++e) {
++            pair0[e] = p;
++            p += (__popc(tokens[e]) + ncols_grp - 1) / ncols_grp;
++        }
++        if (tid == warp_size - 1) {
++            npairs = p;
++        }
++    }
++    __syncthreads();
++
++    auto rank = [&](const int i, const int e) {
++        return __popc(tokens[e] & ((1u << (i / n_expert_used)) - 1u));
++    };
++
++    if (is_writer) {
++        for (int i = tid; i < nentries; i += blockDim.x) {
++            const int e = s_ids[i];
++            if (e < 0 || e >= n_experts) {
++                continue;
++            }
++            const int r = rank(i, e);
++            int * pair = pairs + (pair0[e] + r / ncols_grp) * pair_ints;
++            pair[2 + r % ncols_grp] = i;
++            if (r % ncols_grp == 0) {
++                pair[0] = e;
++                pair[1] = min(__popc(tokens[e]) - r, ncols_grp);
++            }
++        }
++        for (int p = npairs + tid; p < npairs_max; p += blockDim.x) {
++            pairs[p * pair_ints + 1] = 0;
++        }
++    }
++
++    const int     e  = s_ids[blockIdx.x];
++    const int64_t i0 = ((int64_t) blockDim.x * blockIdx.y + tid) * 4;
++    const int     it = blockIdx.x / n_expert_used;
++    const int     is = blockIdx.x % n_expert_used;
++    if ((e < 0 || e >= n_experts) && blockIdx.y == 0) {
++        float * dst_row = dst + it * stride_col_dst + is * stride_channel_dst;
++        for (int i = tid; i < nrows_dst; i += blockDim.x) {
++            dst_row[i] = 0.0f;
++        }
++    }
++    if (e < 0 || e >= n_experts || i0 >= ne00) {
++        return;
++    }
++    const float4 xi = quantize_load4(x + it * s12 + (is % ne11) * s11 + i0, 0);
++
++    const int r = rank(blockIdx.x, e);
++    int4 * yg = vy + (int64_t(pair0[e] + r / ncols_grp) * (ne00 / QK_K) + i0 / QK_K) * q8_1_int4;
++    quantize_mmq_few_store<ds_layout, true>(xi, yg, i0 % QK_K, r % ncols_grp);
++}
++
++void quantize_topk_moe_mmq_few_wmma_id_q8_1_cuda(
++        const void * x, const ggml_type type_src1, const ggml_cuda_topk_moe_quant_params & topk,
++        void * vy, int * pairs, const mmq_q8_1_ds_layout ds_layout, const int64_t ne00, const int64_t s11, const int64_t s12,
++        const int64_t ne11, const int64_t n_experts, const int64_t n_expert_used, const int64_t n_tokens, const int64_t si1, const int64_t npairs_max,
++        float * dst, const int64_t nrows_dst, const int64_t stride_channel_dst, const int64_t stride_col_dst, cudaStream_t stream) {
++    GGML_ASSERT(type_src1 == GGML_TYPE_F32);
++    GGML_ASSERT(n_experts == 128 && n_tokens >= 1 && n_tokens <= 8 && n_expert_used >= 1 && n_expert_used <= 16);
++    GGML_ASSERT(ne00 % QK_K == 0);
++
++    constexpr int block_size_x = 256;
++    const int64_t block_num_y = (ne00 + 4 * block_size_x - 1) / (4 * block_size_x);
++    const dim3 num_blocks((unsigned int) (n_tokens * n_expert_used), (unsigned int) block_num_y, 1);
++    const dim3 block_size(block_size_x, 1, 1);
++    const ggml_cuda_kernel_launch_params launch_params(num_blocks, block_size, 0, stream);
++
++    const float * x_f = (const float *) x;
++    auto launch_bias = [&](auto layout_tag) {
++        constexpr mmq_q8_1_ds_layout DL = decltype(layout_tag)::value;
++        if (topk.bias != nullptr) {
++            ggml_cuda_kernel_launch(quantize_topk_moe_mmq_few_wmma_id_q8_1<DL, true>, launch_params,
++                x_f, topk.logits, topk.bias, topk.weights, topk.ids,
++                topk.with_norm, topk.clamp_val, topk.norm_bias, topk.scale_val,
++                vy, pairs, ne00, s11, s12, (int) ne11, (int) n_expert_used, (int) n_tokens, si1, (int) npairs_max,
++                dst, (int) nrows_dst, stride_channel_dst, stride_col_dst);
++        } else {
++            ggml_cuda_kernel_launch(quantize_topk_moe_mmq_few_wmma_id_q8_1<DL, false>, launch_params,
++                x_f, topk.logits, topk.bias, topk.weights, topk.ids,
++                topk.with_norm, topk.clamp_val, topk.norm_bias, topk.scale_val,
++                vy, pairs, ne00, s11, s12, (int) ne11, (int) n_expert_used, (int) n_tokens, si1, (int) npairs_max,
++                dst, (int) nrows_dst, stride_channel_dst, stride_col_dst);
++        }
++    };
++
++    switch (ds_layout) {
++        case MMQ_Q8_1_DS_LAYOUT_D4:
++            launch_bias(std::integral_constant<mmq_q8_1_ds_layout, MMQ_Q8_1_DS_LAYOUT_D4>{});
++            break;
++        case MMQ_Q8_1_DS_LAYOUT_DS4:
++            launch_bias(std::integral_constant<mmq_q8_1_ds_layout, MMQ_Q8_1_DS_LAYOUT_DS4>{});
++            break;
++        default:
++            GGML_ABORT("unsupported ds_layout for topk_moe_mmq_few_wmma");
++    }
++}
++
+ // scatter=true reuses the quant kernel: grid over tokens, ids = inverse map (token slot -> compact row)
+ template <typename src_t>
+ static void quantize_scatter_mmq_q8_1_cuda(
+diff --git a/ggml/src/ggml-cuda/quantize.cuh b/ggml/src/ggml-cuda/quantize.cuh
+index 7f3698512..4b0434c30 100644
+--- a/ggml/src/ggml-cuda/quantize.cuh
++++ b/ggml/src/ggml-cuda/quantize.cuh
+@@ -86,6 +86,24 @@ void quantize_mmq_few_wmma_id_q8_1_cuda(
+         int64_t ne11, int64_t n_experts, int64_t n_expert_used, int64_t n_tokens, int64_t si1, int64_t npairs_max,
+         float * dst, int64_t nrows_dst, int64_t stride_channel_dst, int64_t stride_col_dst, cudaStream_t stream);
+ 
++// Phase 20c-3: Fused topk_moe(128, sigmoid) + quantize_mmq_few_wmma_id_q8_1
++struct ggml_cuda_topk_moe_quant_params {
++    const float * logits;
++    const float * bias;
++    float *       weights;
++    int32_t *     ids;
++    bool          with_norm;
++    float         clamp_val;
++    float         norm_bias;
++    float         scale_val;
++};
++
++void quantize_topk_moe_mmq_few_wmma_id_q8_1_cuda(
++        const void * x, ggml_type type_src1, const ggml_cuda_topk_moe_quant_params & topk,
++        void * vy, int * pairs, mmq_q8_1_ds_layout ds_layout, int64_t ne00, int64_t s11, int64_t s12,
++        int64_t ne11, int64_t n_experts, int64_t n_expert_used, int64_t n_tokens, int64_t si1, int64_t npairs_max,
++        float * dst, int64_t nrows_dst, int64_t stride_channel_dst, int64_t stride_col_dst, cudaStream_t stream);
++
+ void quantize_mmq_fp4_cuda(const void *    x,
+                              ggml_type       type_src1,
+                              const int32_t * ids,
+-- 
+2.43.0
+

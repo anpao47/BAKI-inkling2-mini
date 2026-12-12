@@ -1,0 +1,140 @@
+From 710d266063b553a2fea179f54909605e5cadd0cd Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Fri, 11 Dec 2026 14:29:30 -0500
+Subject: [PATCH 5/5] ggml-cuda: extend qkv_conv_fwht_set_rows_f32 to full-attn
+ dynamic K/V taps (20c-1b)
+
+---
+ ggml/src/ggml-cuda/fusion.cu | 15 +++++++++++----
+ ggml/src/ggml-cuda/norm.cu   | 26 ++++++++++++++++++++++++++
+ 2 files changed, 37 insertions(+), 4 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 3dada78e3..899ffa544 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -1391,6 +1391,7 @@ struct qkv_deferred_conv_entry {
+     const ggml_tensor * cur;
+     const ggml_tensor * past;
+     const ggml_tensor * w;
++    const ggml_tensor * dyn;
+     const ggml_tensor * cell;
+     const ggml_tensor * dst;
+ };
+@@ -1452,6 +1453,7 @@ void ggml_cuda_qkv_conv_flush_for_node(ggml_backend_cuda_context * cuda_ctx, con
+         if (ggml_cuda_tensors_overlap(nd_dst, e.cur) ||
+             ggml_cuda_tensors_overlap(nd_dst, e.past) ||
+             ggml_cuda_tensors_overlap(nd_dst, e.w) ||
++            (e.dyn && ggml_cuda_tensors_overlap(nd_dst, e.dyn)) ||
+             !ggml_cuda_short_conv_cells_disjoint(nd_dst, e.cell) ||
+             ggml_cuda_tensors_overlap(nd_dst, e.dst)) {
+             need_flush = true;
+@@ -1739,7 +1741,11 @@ static int ggml_cuda_try_fuse_l2_clip(ggml_backend_cuda_context * cuda_ctx, ggml
+                                                     !ggml_cuda_tensors_overlap(ke.cur, v_sr) &&
+                                                     !ggml_cuda_tensors_overlap(ve.cur, fwht) &&
+                                                     !ggml_cuda_tensors_overlap(ve.cur, k_sr) &&
+-                                                    !ggml_cuda_tensors_overlap(ve.cur, v_sr);
++                                                    !ggml_cuda_tensors_overlap(ve.cur, v_sr) &&
++                                                    (!ke.dyn || (f != nullptr && !ggml_cuda_tensors_overlap(ke.dyn, fwht) &&
++                                                                 !ggml_cuda_tensors_overlap(ke.dyn, k_sr) && !ggml_cuda_tensors_overlap(ke.dyn, v_sr))) &&
++                                                    (!ve.dyn || (f != nullptr && !ggml_cuda_tensors_overlap(ve.dyn, fwht) &&
++                                                                 !ggml_cuda_tensors_overlap(ve.dyn, k_sr) && !ggml_cuda_tensors_overlap(ve.dyn, v_sr)));
+                                                 if (conv_safe) {
+                                                     ggml_cuda_op_qkv_conv_fwht_set_rows(*cuda_ctx,
+                                                         x, w, l2, sc, f, fwht,
+@@ -3355,8 +3361,9 @@ static int ggml_cuda_try_fuse_short_conv_impl(
+         }
+     }
+ 
+-    // Phase 20c-1: Defer clean K/V short_conv(K=4, S=1, Ts<=8) for fusion into qkv_conv_fwht_set_rows_f32
+-    if (!qkv_conv_disabled() && moe_match == nullptr && dyn == nullptr && resid == nullptr &&
++    // Phase 20c-1/1b: Defer clean K/V short_conv(K=4, S=1, Ts<=8, static or head-wise dyn) for fusion into qkv_conv_fwht_set_rows_f32
++    if (!qkv_conv_disabled() && moe_match == nullptr && resid == nullptr &&
++        (dyn == nullptr || (args.n_heads == C / 128 && args.run >= args.Ts)) &&
+         !stage_past && !stage_cur && S == 1 && K == 4 && Ts >= 1 && Ts <= 8 &&
+         (C % 128) == 0 && (dst->flags & GGML_TENSOR_FLAG_OUTPUT) == 0 &&
+         ((uintptr_t) cur->data % 16) == 0 && !ggml_cuda_tensors_overlap(cell, past) &&
+@@ -3399,7 +3406,7 @@ static int ggml_cuda_try_fuse_short_conv_impl(
+                     }
+                 }
+                 if (alias_ok && g_qkv_conv.pending.size() < 4) {
+-                    g_qkv_conv.pending.push_back({ args, cur, past, w, cell, dst });
++                    g_qkv_conv.pending.push_back({ args, cur, past, w, dyn, cell, dst });
+                     return n - 1;
+                 }
+             }
+diff --git a/ggml/src/ggml-cuda/norm.cu b/ggml/src/ggml-cuda/norm.cu
+index fff5c3a34..0bad5f13b 100644
+--- a/ggml/src/ggml-cuda/norm.cu
++++ b/ggml/src/ggml-cuda/norm.cu
+@@ -2390,6 +2390,8 @@ struct qkv_conv_fwht_params {
+     int64_t         k_past_s1;
+     const float   * k_cur;
+     const float   * k_w;
++    const float   * k_dyn;
++    int64_t         k_dyn_s1;
+     float         * k_state;
+     int64_t         k_state_slot_s, k_state_ch_s;
+     int             k_kw, k_C;
+@@ -2405,6 +2407,8 @@ struct qkv_conv_fwht_params {
+     int64_t         v_past_s1;
+     const float   * v_cur;
+     const float   * v_w;
++    const float   * v_dyn;
++    int64_t         v_dyn_s1;
+     float         * v_state;
+     int64_t         v_state_slot_s, v_state_ch_s;
+     int             v_kw, v_C;
+@@ -2509,6 +2513,15 @@ static __global__ void qkv_conv_fwht_set_rows_f32(const qkv_conv_fwht_params p)
+                 y += x1 * wc[1];
+                 y += x2 * wc[2];
+                 y += x3 * wc[3];
++                if constexpr (q_has_f) {
++                    if (p.k_dyn != nullptr) {
++                        const float * kd = p.k_dyn + (int64_t) channel * p.k_dyn_s1 + row * 4;
++                        y = __fadd_rn(y, __fmul_rn(x3, kd[0]));
++                        y = __fadd_rn(y, __fmul_rn(x2, kd[1]));
++                        y = __fadd_rn(y, __fmul_rn(x1, kd[2]));
++                        y = __fadd_rn(y, __fmul_rn(x0, kd[3]));
++                    }
++                }
+                 reg[j] = p.k_conv_scale * __fadd_rn(x3, y) + p.k_conv_bias;
+                 if (channel >= p.ntokens - p.k_kw) {
+                     float * st = p.k_state + (int64_t)(p.ntokens - 1 - channel) * p.k_state_slot_s + (int64_t) c * p.k_state_ch_s;
+@@ -2607,6 +2620,15 @@ static __global__ void qkv_conv_fwht_set_rows_f32(const qkv_conv_fwht_params p)
+                 y += x1 * wc[1];
+                 y += x2 * wc[2];
+                 y += x3 * wc[3];
++                if constexpr (q_has_f) {
++                    if (p.v_dyn != nullptr) {
++                        const float * vd = p.v_dyn + (int64_t) channel * p.v_dyn_s1 + row * 4;
++                        y = __fadd_rn(y, __fmul_rn(x3, vd[0]));
++                        y = __fadd_rn(y, __fmul_rn(x2, vd[1]));
++                        y = __fadd_rn(y, __fmul_rn(x1, vd[2]));
++                        y = __fadd_rn(y, __fmul_rn(x0, vd[3]));
++                    }
++                }
+                 o_arr[k] = p.v_conv_scale * __fadd_rn(x3, y) + p.v_conv_bias;
+                 if (channel >= p.ntokens - p.v_kw) {
+                     float * st = p.v_state + (int64_t)(p.ntokens - 1 - channel) * p.v_state_slot_s + (int64_t) c * p.v_state_ch_s;
+@@ -2759,6 +2781,8 @@ void ggml_cuda_op_qkv_conv_fwht_set_rows(ggml_backend_cuda_context & ctx,
+     p.k_past_s1 = k_conv.past_s1;
+     p.k_cur = k_conv.cur;
+     p.k_w = k_conv.w;
++    p.k_dyn          = k_conv.dyn;
++    p.k_dyn_s1       = k_conv.dyn_s1;
+     p.k_state = k_conv.state;
+     p.k_state_slot_s = k_conv.state_slot_s;
+     p.k_state_ch_s = k_conv.state_ch_s;
+@@ -2779,6 +2803,8 @@ void ggml_cuda_op_qkv_conv_fwht_set_rows(ggml_backend_cuda_context & ctx,
+     p.v_past_s1 = v_conv.past_s1;
+     p.v_cur = v_conv.cur;
+     p.v_w = v_conv.w;
++    p.v_dyn          = v_conv.dyn;
++    p.v_dyn_s1       = v_conv.dyn_s1;
+     p.v_state = v_conv.state;
+     p.v_state_slot_s = v_conv.state_slot_s;
+     p.v_state_ch_s = v_conv.state_ch_s;
+-- 
+2.43.0
+

@@ -211,6 +211,26 @@ Four PRs are **immediately standalone on `origin/master`** (`PR-1`, `PR-2`, `PR-
 - **Summary:** Extends the wave-uniform scalar specialization to `if (ncols == 2)` covering the next ~13–18% of active 128-expert MoE pairs.
 - **Verification:** **`0 B` spill** on `gfx1201`; `MUL_MAT_ID` `1,506/1,506` PASS; `0.00000000` KLD & bit-exact SHAs. Full V19 (`PR-24..PR-27`) cuts `mul_mat_q_few_wmma` GPU time **`-16.51%` (`9.200 -> 7.681 ms`)** (`IQ2_S -26.59%`, `IQ2_XS -26.00%`, `IQ2_XXS -25.93%`, `IQ3_XXS -16.27%`) and dispatches **`1,538 -> 1,442` (`-96`)**, lifting counterbalanced ABBA **`d=8K +7.41%` (`135.74 tok/s`)**, **`d=48K +5.21%` (`96.40 tok/s`)**, **`d=90K +5.84%` (`86.30 tok/s`)**, **`warm_agent_16k +6.27%`** (`-4.65%` energy), **`diverse +4.37%`** (`-3.21%` J/tok), and Gate 4A wall **`-4.20%`** (`-5.01%` energy).
 
+#### PR-28 (`20c-1` + `20c-1b` — V20 Promoted): Fuse K/V `short_conv(K=4, S=1, Ts<=8)` into Parallel Warp-Per-Head `qkv_conv_fwht_set_rows_f32`
+- **Commits (on `v20-opt`):** `aa9d3eba6`, `710d26606` (`v20_release/patches/0001-*.patch`, `0005-*.patch`) | **Files (5):** `ggml/src/ggml-cuda/norm.cuh`, `ggml/src/ggml-cuda/norm.cu`, `ggml/src/ggml-cuda/fusion.cuh`, `ggml/src/ggml-cuda/fusion.cu`, `ggml/src/ggml-cuda/ggml-cuda.cu`
+- **Summary:** Defers clean K/V `short_conv(K=4, S=1, Ts<=8)` (both static SWA and head-wise dynamic Full-Attention taps) with channel-span disjointness checks and fuses them directly into parallel warp-per-(head,token) `qkv_conv_fwht_set_rows_f32`, eliminating `-80` SWA dispatches/pass plus dynamic Full-Attention coverage.
+- **Verification:** **`0 B` spill** (`12/12` kernels, `max_VGPR=67`, `0 B` LDS) on `gfx1201`; `SET_ROWS`, `RMS_NORM`, `L2_NORM`, `CONCAT` `100%` PASS; `0.00000000` KLD & bit-exact SHAs; `40.0` fused calls/pass (`0.112 ms`) in live `rocprofv3`.
+
+#### PR-29 (`20c-2` — V20 Promoted): Fuse `attn_sink_proj` BF16 Matvec into Multi-Role `mul_mat_k16_l2_clip_sinks_f32`
+- **Commit (on `v20-opt`):** `0be57d49b` (`v20_release/patches/0002-*.patch`) | **Files (3):** `ggml/src/ggml-cuda/inkling2.cuh`, `ggml/src/ggml-cuda/inkling2.cu`, `ggml/src/ggml-cuda/fusion.cu`
+- **Summary:** Chains all `48/48` `attn_sink_proj` (`BF16 × F32`, `ncols <= 8`) matvecs into `mul_mat_k16_l2_clip_sinks_f32` using extra Y-grid blocks (overlapping the 24 sink rows on idle CUs) with exact `warp_reduce_sum<16>` + `asm volatile` + `__fadd_rn` bit-exactness.
+- **Verification:** **`0 B` spill** (`32/32` kernels, `max_VGPR=90`, `640 B` LDS) on `gfx1201`; `MUL_MAT`, `L2_NORM` `100%` PASS; `0.00000000` KLD & bit-exact SHAs; eliminates `-48` dispatches/pass (`48.0/pass`, `0.224 ms` in live `rocprofv3`).
+
+#### PR-30 (`20c-3` — V20 Promoted): Fuse `topk_moe(128, sigmoid)` into `quantize_topk_moe_mmq_few_wmma_id_q8_1`
+- **Commit (on `v20-opt`):** `c899de0d9` (`v20_release/patches/0003-*.patch`) | **Files (5):** `ggml/src/ggml-cuda/quantize.cuh`, `ggml/src/ggml-cuda/quantize.cu`, `ggml/src/ggml-cuda/mmq-few.cuh`, `ggml/src/ggml-cuda/mmq-few.cu`, `ggml/src/ggml-cuda/fusion.cu`
+- **Summary:** Computes bit-exact `topk_moe_cuda<128, has_bias>` (1 warp/token for `n_tokens <= 8`, block `(0,0)` writes global `ids`/`weights`, LDS `s_ids` feeds expert grouping directly) at the top of `quantize_topk_moe_mmq_few_wmma_id_q8_1` (`256` threads/block).
+- **Verification:** **`0 B` spill** (`4/4` kernels, `max_VGPR=44`, `1,552 B` LDS) on `gfx1201`; `MUL_MAT_ID`, `SOFT_MAX`, `ARGSORT`, `GET_ROWS` `100%` PASS; `0.00000000` KLD & bit-exact SHAs; eliminates `-41..43` `topk_moe_cuda` dispatches/pass (`43.3/pass`, `0.286 ms` in live `rocprofv3`).
+
+#### PR-31 (`20c-4` — V20 Promoted): Fuse Standalone `FWHT(64/128)` + Quantized `SET_ROWS(Q4_0/Q8_0/F16)`
+- **Commit (on `v20-opt`):** `9c8709912` (`v20_release/patches/0004-*.patch`) | **Files (3):** `ggml/src/ggml-cuda/fwht.cuh`, `ggml/src/ggml-cuda/fwht.cu`, `ggml/src/ggml-cuda/fusion.cu`
+- **Summary:** Fuses standalone `FWHT(64/128) -> [RESHAPE/VIEW*] -> SET_ROWS(Q4_0/Q8_0/F16)` into `fwht_set_rows_f32<N, dst_type>`, eliminating standalone `fwht_cuda` + `k_set_rows_quant` pairs across DSpark draft KV cache writes.
+- **Verification:** **`0 B` spill** (`6/6` kernels, `max_VGPR=21`, `0 B` LDS) on `gfx1201`; `MUL_MAT`, `SET_ROWS` `100%` PASS; `0.00000000` KLD & bit-exact SHAs. Full V20 (`PR-28..PR-31`) cuts live `rocprofv3` dispatches **`1,483 -> 1,307` (`-176`)** at `d=8K` (`-9.56%` CP gap, `-3.06%` wall) and **`1,442 -> 1,307` (`-135`)** at `d=65K` (`-9.36%` gap, `-2.33%` wall), lifting counterbalanced ABBA **`d=8K +2.26%` (`138.78 tok/s`)**, **`d=48K +2.38%` (`98.90 tok/s`)**, **`d=88K +2.55%` (`81.58 tok/s`)**, **`warm_agent_16k +2.89%`** (`-1.54%` energy), **`diverse +4.33%` (`100.39 tok/s`, `-4.33%` J/tok)**, and Gate 4A 12-task wall **`-2.64%`** (`-2.30%` energy).
+
 ---
 
 ## 4. Hygiene & Sign-Off Checklist Before Pushing Upstream
@@ -218,6 +238,6 @@ Four PRs are **immediately standalone on `origin/master`** (`PR-1`, `PR-2`, `PR-
 - [x] Rebased cleanly on `ggml-org/llama.cpp` `origin/master` (`ebbaef190`) in isolated staging clone (`neon-bonsai-lab:~/workspace/upstream-pr-staging/llama.cpp`).
 - [x] Zero `BAKI` / `LLAMA_BAKI` / temporary debug env vars in any PR branch (only optional `GGML_CUDA_INKLING2_FUSE_DISABLE` debug toggle in PR-5b/PR-6 — can be stripped in 1 minute if reviewers prefer).
 - [x] All HIP / RDNA 4 / WMMA paths guarded under `#if defined(GGML_USE_HIP)`, `#if defined(AMD_WMMA_AVAILABLE)`, and/or `GGML_CUDA_CC_IS_RDNA4(cc)`.
-- [x] `0 B` register spill verified via `llvm-readelf --notes` (`gfx1201`) on all new/modified kernels across all PRs (`PR-1..PR-27`).
-- [x] `100%` `test-backend-ops` (`27,484/27,484` on `PR-1..PR-6`, plus full re-verification on `PR-7..PR-27`) & `test-chat` PASS + canonical `llama-bench` and live `rocprofv3` before/after measured on BAKI RX 9070.
+- [x] `0 B` register spill verified via `llvm-readelf --notes` (`gfx1201`) on all new/modified kernels across all PRs (`PR-1..PR-31`).
+- [x] `100%` `test-backend-ops` (`27,484/27,484` on `PR-1..PR-6`, plus full re-verification on `PR-7..PR-31`) & `test-chat` PASS + canonical `llama-bench` and live `rocprofv3` before/after measured on BAKI RX 9070.
 - [ ] **Awaiting explicit user sign-off** before pushing branches to a GitHub fork or opening public PRs against `ggml-org/llama.cpp`.
