@@ -1,0 +1,56 @@
+{
+  "split": "trackb30",
+  "manifest_sha256": "6e932d546de074a9906c8c09d6f829a2356d9cda600e8c91b72f220a00cd4c02",
+  "n": 30,
+  "seed": 20261213,
+  "strict_skip_ne_pass_gold_verified": true,
+  "disjoint_from": {
+    "m50": 0,
+    "holdout50": 0,
+    "multirepo23": 0,
+    "blind25": 0
+  },
+  "by_repo": {
+    "django/django": 29,
+    "sympy/sympy": 1
+  },
+  "by_difficulty": {
+    "<15 min fix": 6,
+    "15 min - 1 hour": 21,
+    "1-4 hours": 3
+  },
+  "rejected_during_strict_verification": 0,
+  "status": "FROZEN_AND_UNSEEN_AWAITING_DISIRI_P0_BATCH",
+  "instance_ids": [
+    "django__django-11880",
+    "django__django-13513",
+    "django__django-11265",
+    "django__django-14672",
+    "django__django-13279",
+    "django__django-14170",
+    "django__django-13363",
+    "django__django-11790",
+    "django__django-11999",
+    "django__django-13590",
+    "django__django-12741",
+    "django__django-14534",
+    "django__django-12708",
+    "django__django-13551",
+    "django__django-11885",
+    "django__django-13449",
+    "sympy__sympy-15017",
+    "django__django-13820",
+    "django__django-12663",
+    "django__django-13121",
+    "django__django-11333",
+    "django__django-11740",
+    "django__django-11815",
+    "django__django-13569",
+    "django__django-13568",
+    "django__django-11149",
+    "django__django-13343",
+    "django__django-13158",
+    "django__django-10973",
+    "django__django-13195"
+  ]
+}

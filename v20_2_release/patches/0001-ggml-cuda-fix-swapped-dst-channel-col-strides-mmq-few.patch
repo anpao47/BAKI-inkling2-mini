@@ -1,0 +1,31 @@
+From b318b431a14a8e790c09e3fe907b3b64171afc65 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Sun, 13 Dec 2026 00:06:15 -0500
+Subject: [PATCH] ggml-cuda: fix swapped dst channel/col strides for id<0
+ zeroing in mmq-few WMMA MUL_MAT_ID
+
+---
+ ggml/src/ggml-cuda/mmq-few.cu | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/mmq-few.cu b/ggml/src/ggml-cuda/mmq-few.cu
+index 663185d52..915948bff 100644
+--- a/ggml/src/ggml-cuda/mmq-few.cu
++++ b/ggml/src/ggml-cuda/mmq-few.cu
+@@ -2252,11 +2252,11 @@ static void ggml_cuda_mul_mat_q_few_wmma(ggml_backend_cuda_context & ctx, const
+         if (topk != nullptr) {
+             quantize_topk_moe_mmq_few_wmma_id_q8_1_cuda(src1->data, src1->type, *topk, src1_q_ptr, pairs.get(), mmq_few_ds_layout(src0->type),
+                 ne00, nb11/nb10, nb12/nb10, ne11, ne02, n_expert_used, n_tokens, ids->nb[1]/sizeof(int32_t), npairs_max,
+-                (float *) dst->data, ne0, nb2/sizeof(float), nb1/sizeof(float), stream);
++                (float *) dst->data, ne0, nb1/sizeof(float), nb2/sizeof(float), stream);
+         } else {
+             quantize_mmq_few_wmma_id_q8_1_cuda(src1->data, src1->type, (const int32_t *) ids->data, src1_q_ptr, pairs.get(), mmq_few_ds_layout(src0->type),
+                 ne00, nb11/nb10, nb12/nb10, ne11, ne02, n_expert_used, n_tokens, ids->nb[1]/sizeof(int32_t), npairs_max,
+-                (float *) dst->data, ne0, nb2/sizeof(float), nb1/sizeof(float), stream);
++                (float *) dst->data, ne0, nb1/sizeof(float), nb2/sizeof(float), stream);
+         }
+     } else {
+         GGML_ASSERT(ne11 <= MMQ_FEW_WMMA_NCOLS);
+-- 
+2.43.0
+

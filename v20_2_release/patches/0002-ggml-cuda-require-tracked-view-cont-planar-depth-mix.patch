@@ -1,0 +1,65 @@
+From ea3d155fd8c142bfba0de0cd121b799b88fb793a Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Sun, 13 Dec 2026 00:06:15 -0500
+Subject: [PATCH] ggml-cuda: require tracked VIEW->CONT consumer before
+ enabling planar depth_mix layout
+
+---
+ ggml/src/ggml-cuda/fusion.cu | 19 ++++++++++++++++---
+ 1 file changed, 16 insertions(+), 3 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 195b6009a..07a64db4c 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -2348,6 +2348,7 @@ void ggml_cuda_planar_depth_mix_prepare(ggml_backend_cuda_context * cuda_ctx, gg
+         int64_t Q;
+         int     mm2_idx;
+         bool    valid;
++        bool    has_cont_consumer;
+     };
+     std::unordered_map<const ggml_tensor *, mm2_candidate> mm2_map;
+ 
+@@ -2437,7 +2438,7 @@ void ggml_cuda_planar_depth_mix_prepare(ggml_backend_cuda_context * cuda_ctx, gg
+         if (!ggml_can_fuse_subgraph(cgraph, i, n, ops, &out, 1) || !ggml_cuda_check_fusion_memory_ranges(cgraph, i, n, &out, 1)) {
+             continue;
+         }
+-        mm2_map[mm2] = mm2_candidate{ ne, T, Q, out, true };
++        mm2_map[mm2] = mm2_candidate{ ne, T, Q, out, true, false };
+         i += n - 1;
+     }
+ 
+@@ -2514,6 +2515,7 @@ void ggml_cuda_planar_depth_mix_prepare(ggml_backend_cuda_context * cuda_ctx, gg
+                         !ggml_cuda_tensors_overlap(nd, vit->second.mm2);
+                     if (is_valid_cont) {
+                         vit->second.cont_uses++;
++                        mit2->second.has_cont_consumer = true;
+                         const bool elide_init = (nd->flags & GGML_TENSOR_FLAG_OUTPUT) == 0;
+                         cont_map[nd] = cont_rec{ vit->second.mm2, vit->second.q, j, j, elide_init, false, {} };
+                     } else {
+@@ -2576,9 +2578,20 @@ void ggml_cuda_planar_depth_mix_prepare(ggml_backend_cuda_context * cuda_ctx, gg
+         }
+     }
+ 
+-    // Pass 3: populate planar_mm2 (Q > 1 only), elided_cont (Q >= 1), and fast_copy_cont (Q > 1 only)
++    // Invalidate any mm2 with a VIEW that had no tracked CONT consumer (e.g. unflagged output view)
++    for (const auto & vkv : view_map) {
++        if (vkv.second.cont_uses == 0) {
++            auto mit = mm2_map.find(vkv.second.mm2);
++            if (mit != mm2_map.end()) {
++                mit->second.valid = false;
++            }
++        }
++    }
++
++    // Pass 3: populate planar_mm2 (Q > 1 only, and only when consumed via tracked VIEW->CONT),
++    // elided_cont (Q >= 1), and fast_copy_cont (Q > 1 only)
+     for (const auto & kv : mm2_map) {
+-        if (kv.second.valid && kv.second.Q > 1) {
++        if (kv.second.valid && kv.second.Q > 1 && kv.second.has_cont_consumer) {
+             g_planar_dm.planar_mm2.insert(kv.first);
+         }
+     }
+-- 
+2.43.0
+

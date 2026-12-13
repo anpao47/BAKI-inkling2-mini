@@ -1,0 +1,187 @@
+{
+  "candidate": "v20.2-ops100-fix",
+  "base_commit": "52029198e1ae81468cad435fc11bcd8780a9aae3",
+  "head_commit": "ea3d155fd8c142bfba0de0cd121b799b88fb793a",
+  "commits": [
+    {
+      "sha": "b318b431a",
+      "file": "ggml/src/ggml-cuda/mmq-few.cu",
+      "summary": "Fix swapped (nb2/sizeof(float), nb1/sizeof(float)) -> (nb1/sizeof(float), nb2/sizeof(float)) passed to WMMA quantize_*_id_q8_1_cuda for id<0 zeroing",
+      "fixes": "14 pre-existing MUL_MAT_FUSION iq2_xxs (m=8, use_id=1, skip=1) NaN failures"
+    },
+    {
+      "sha": "ea3d155fd",
+      "file": "ggml/src/ggml-cuda/fusion.cu",
+      "summary": "Require tracked VIEW->CONT consumer (has_cont_consumer=true, cont_uses>0) before enabling planar [n, T, Q] depth_mix output on Q>1 mm2",
+      "fixes": "23 pre-existing DEPTH_MIX Q>=2 layout failures on standalone/unflagged graph outputs"
+    }
+  ],
+  "promotion_status": "PROMOTED_DAILY_DEFAULT",
+  "verification": {
+    "test_backend_ops_depth_mix_rocm0": "44/44 PASS",
+    "test_backend_ops_mul_mat_fusion_rocm0": "1955/1955 PASS",
+    "test_backend_ops_full_rocm0": "23314/23314 PASS (100.00%, 0 failures, 3/3 backends passed)",
+    "test_qkv_conv_soundness": "58/58 PASS (vs V20.1 unfused reference)",
+    "test_chat": "PASS",
+    "musa_compile_check": "PASS (-DGGML_USE_MUSA)",
+    "wave64_compile_check": "PASS (--offload-arch=gfx90a, fusion.cu + mmq-few.cu)",
+    "gfx1201_register_spill_bytes": 0,
+    "sftp_sha256_verified_files": "29/29",
+    "live_inkling2_vs_v20_1_parity": {
+      "probes": [
+        "Ts=1",
+        "Ts=4",
+        "Ts=5",
+        "Ts=8",
+        "Ts=9"
+      ],
+      "top16_common_per_probe": "16/16",
+      "max_abs_logprob_diff": 0.0,
+      "max_kld": 0.0,
+      "cache_reuse_exact_match": true
+    },
+    "live_inkling2_rocprofv3_dispatches": {
+      "depth_mix_f32": 17029,
+      "qkv_conv_fwht_set_rows_f32": 8529,
+      "mul_mat_q_few_wmma": 830,
+      "quantize_topk_moe_mmq_few_wmma_id_q8_1": 45
+    }
+  },
+  "build_number": 247,
+  "candidate_dir": "cand24_v20_2_ops100_gfx1201",
+  "rollback_script": "scripts/rollback_daily_to_v20_1.sh",
+  "previous_promoted_immutable": "V20.1 (52029198e, Build 245, cand23_v20_1_soundness_gfx1201)",
+  "abba_v20_2_vs_v20_1": {
+    "all_arms_ok": true,
+    "promotion_pass": true,
+    "div_metrics_complete": true,
+    "probes_gate_ok": true,
+    "builds": {
+      "A1": "0.00.397.570 I cmn  common_param: common_params_print_info: build 245 (52029198e) with GNU 13.3.0 for Linux x86_64",
+      "B1": "0.00.019.722 I cmn  common_param: common_params_print_info: build 247 (ea3d155fd) with GNU 13.3.0 for Linux x86_64",
+      "B2": "0.00.019.484 I cmn  common_param: common_params_print_info: build 247 (ea3d155fd) with GNU 13.3.0 for Linux x86_64",
+      "A2": "0.00.020.721 I cmn  common_param: common_params_print_info: build 245 (52029198e) with GNU 13.3.0 for Linux x86_64"
+    },
+    "comparison": {
+      "d8k_pp_tok_s": {
+        "A_mean": 2381.065,
+        "B_mean": 2363.355,
+        "improvement_pct": -0.74
+      },
+      "d8k_tg_tok_s": {
+        "A_mean": 139.57,
+        "B_mean": 139.025,
+        "improvement_pct": -0.39
+      },
+      "d8k_ms_per_tok": {
+        "A_mean": 7.1371,
+        "B_mean": 7.1649,
+        "improvement_pct": -0.39
+      },
+      "d8k_energy_j": {
+        "A_mean": 1055.035,
+        "B_mean": 1077.075,
+        "improvement_pct": -2.09
+      },
+      "d48k_pp_tok_s": {
+        "A_mean": 1921.385,
+        "B_mean": 1909.025,
+        "improvement_pct": -0.64
+      },
+      "d48k_tg_tok_s": {
+        "A_mean": 99.34,
+        "B_mean": 98.96,
+        "improvement_pct": -0.38
+      },
+      "d48k_ms_per_tok": {
+        "A_mean": 10.027,
+        "B_mean": 10.066,
+        "improvement_pct": -0.39
+      },
+      "d48k_energy_j": {
+        "A_mean": 5768.73,
+        "B_mean": 5809.02,
+        "improvement_pct": -0.7
+      },
+      "d90k_pp_tok_s": {
+        "A_mean": 1548.57,
+        "B_mean": 1542.615,
+        "improvement_pct": -0.38
+      },
+      "d90k_tg_tok_s": {
+        "A_mean": 87.87,
+        "B_mean": 87.905,
+        "improvement_pct": 0.04
+      },
+      "d90k_ms_per_tok": {
+        "A_mean": 11.336,
+        "B_mean": 11.3319,
+        "improvement_pct": 0.04
+      },
+      "d90k_energy_j": {
+        "A_mean": 12477.865,
+        "B_mean": 12532.965,
+        "improvement_pct": -0.44
+      },
+      "warm_total_wall_s": {
+        "A_mean": 14.812,
+        "B_mean": 14.828,
+        "improvement_pct": -0.11
+      },
+      "warm_mean_append_ttft_ms": {
+        "A_mean": 954.905,
+        "B_mean": 956.02,
+        "improvement_pct": -0.12
+      },
+      "warm_mean_decode_tok_s": {
+        "A_mean": 91.81,
+        "B_mean": 91.705,
+        "improvement_pct": -0.11
+      },
+      "warm_total_energy_j": {
+        "A_mean": 3023.795,
+        "B_mean": 3054.905,
+        "improvement_pct": -1.03
+      },
+      "div_aggregate_decode_tok_s": {
+        "A_mean": 99.285,
+        "B_mean": 99.215,
+        "improvement_pct": -0.07
+      },
+      "div_aggregate_ms_per_tok": {
+        "A_mean": 10.0723,
+        "B_mean": 10.0795,
+        "improvement_pct": -0.07
+      },
+      "div_j_per_tok": {
+        "A_mean": 2.2015,
+        "B_mean": 2.1939,
+        "improvement_pct": 0.35
+      },
+      "min_free_vram_mib": {
+        "A_mean": 1934.58,
+        "B_mean": 1934.56,
+        "improvement_pct": -0.0
+      },
+      "gtt_delta_mib": {
+        "A_mean": 14.19,
+        "B_mean": 14.19,
+        "improvement_pct": 0.0
+      }
+    },
+    "kld_B1_vs_A1": {
+      "probes_compared": 8,
+      "top1_exact_matches": 8,
+      "top1_match_rate": 1.0,
+      "mean_abs_top1_lp_diff": 0.0,
+      "max_abs_top1_lp_diff": 0.0,
+      "mean_kl_top16": 0.0,
+      "max_kl_top16": 0.0
+    },
+    "decode_sha256_all_4_arms_identical": {
+      "fixed_d8k": "5288e284debf5e28",
+      "fixed_d48k": "2a10c2afcb720673",
+      "fixed_d90k": "d74bad7641b9be3c"
+    }
+  }
+}
