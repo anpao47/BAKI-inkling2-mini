@@ -1,0 +1,432 @@
+From 132f853f219bca4d9befae74e7dcdf85949b4d6c Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Sat, 12 Dec 2026 23:32:33 -0500
+Subject: [PATCH 1/3] ggml-cuda: harden deferred K/V short_conv flush guards
+ and deferral eligibility (V20.1 C1)
+
+---
+ ggml/src/ggml-cuda/fusion.cu | 273 ++++++++++++++++++++++++++++++-----
+ 1 file changed, 235 insertions(+), 38 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 899ffa544..195b6009a 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -1443,36 +1443,60 @@ void ggml_cuda_qkv_conv_flush_all(ggml_backend_cuda_context * cuda_ctx) {
+     g_qkv_conv.pending.clear();
+ }
+ 
+-void ggml_cuda_qkv_conv_flush_for_node(ggml_backend_cuda_context * cuda_ctx, const ggml_tensor * node) {
+-    if (g_qkv_conv.pending.empty() || node == nullptr) {
+-        return;
++static bool ggml_cuda_qkv_conv_entry_conflicts_node(const qkv_deferred_conv_entry & e, const ggml_tensor * node) {
++    if (node == nullptr) {
++        return false;
+     }
+-    bool need_flush = false;
+-    for (const auto & e : g_qkv_conv.pending) {
+-        const ggml_tensor * nd_dst = (node->op == GGML_OP_SET_ROWS && node->src[2]) ? node->src[2] : node;
++    const ggml_tensor * write_targets[2] = {
++        node,
++        (node->op == GGML_OP_SET_ROWS && node->src[2]) ? node->src[2] : nullptr
++    };
++    for (const ggml_tensor * nd_dst : write_targets) {
++        if (!nd_dst) continue;
+         if (ggml_cuda_tensors_overlap(nd_dst, e.cur) ||
+             ggml_cuda_tensors_overlap(nd_dst, e.past) ||
+             ggml_cuda_tensors_overlap(nd_dst, e.w) ||
+             (e.dyn && ggml_cuda_tensors_overlap(nd_dst, e.dyn)) ||
+             !ggml_cuda_short_conv_cells_disjoint(nd_dst, e.cell) ||
+             ggml_cuda_tensors_overlap(nd_dst, e.dst)) {
+-            need_flush = true;
+-            break;
++            return true;
+         }
+-        for (int s = 0; s < GGML_MAX_SRC; ++s) {
+-            const ggml_tensor * src = node->src[s];
+-            if (!src) break;
+-            if (src == e.dst || src->view_src == e.dst ||
+-                ggml_cuda_tensors_overlap(src, e.cell) ||
+-                ggml_cuda_tensors_overlap(src, e.dst)) {
+-                need_flush = true;
+-                break;
+-            }
++    }
++    for (int s = 0; s < GGML_MAX_SRC; ++s) {
++        const ggml_tensor * src = node->src[s];
++        if (!src) break;
++        if (src == e.dst || src->view_src == e.dst ||
++            !ggml_cuda_short_conv_cells_disjoint(src, e.cell) ||
++            ggml_cuda_tensors_overlap(src, e.dst)) {
++            return true;
+         }
+-        if (need_flush) break;
+     }
+-    if (need_flush) {
+-        ggml_cuda_qkv_conv_flush_all(cuda_ctx);
++    return false;
++}
++
++void ggml_cuda_qkv_conv_flush_for_node(ggml_backend_cuda_context * cuda_ctx, const ggml_tensor * node) {
++    if (g_qkv_conv.pending.empty() || node == nullptr) {
++        return;
++    }
++    for (const auto & e : g_qkv_conv.pending) {
++        if (ggml_cuda_qkv_conv_entry_conflicts_node(e, node)) {
++            ggml_cuda_qkv_conv_flush_all(cuda_ctx);
++            return;
++        }
++    }
++}
++
++static void ggml_cuda_qkv_conv_flush_for_range(ggml_backend_cuda_context * cuda_ctx, const ggml_cgraph * cgraph, int start, int end_inclusive) {
++    if (g_qkv_conv.pending.empty()) {
++        return;
++    }
++    const int lim = std::min(end_inclusive, cgraph->n_nodes - 1);
++    for (int j = start; j <= lim && !g_qkv_conv.pending.empty(); ++j) {
++        const ggml_tensor * nd = cgraph->nodes[j];
++        if (ggml_cuda_is_view_or_noop(nd)) {
++            continue;
++        }
++        ggml_cuda_qkv_conv_flush_for_node(cuda_ctx, nd);
+     }
+ }
+ 
+@@ -1589,6 +1613,7 @@ static int ggml_cuda_try_fuse_l2_clip(ggml_backend_cuda_context * cuda_ctx, ggml
+                             (!w || !ggml_cuda_tensors_overlap(w, set_rows)) &&
+                             (!f || !ggml_cuda_tensors_overlap(f, set_rows)) &&
+                             !ggml_cuda_tensors_overlap(set_rows->src[1], set_rows)) {
++                            ggml_cuda_qkv_conv_flush_for_range(cuda_ctx, cgraph, i, i + n + 4);
+                             ggml_cuda_op_l2_clip_fwht128_set_rows(*cuda_ctx, x, w, l2, sc, f, set_rows->src[1], set_rows);
+                             return n + 4;
+                         }
+@@ -1742,19 +1767,45 @@ static int ggml_cuda_try_fuse_l2_clip(ggml_backend_cuda_context * cuda_ctx, ggml
+                                                     !ggml_cuda_tensors_overlap(ve.cur, fwht) &&
+                                                     !ggml_cuda_tensors_overlap(ve.cur, k_sr) &&
+                                                     !ggml_cuda_tensors_overlap(ve.cur, v_sr) &&
++                                                    !ggml_cuda_tensors_overlap(ke.past, fwht) &&
++                                                    !ggml_cuda_tensors_overlap(ke.past, k_sr) &&
++                                                    !ggml_cuda_tensors_overlap(ke.past, v_sr) &&
++                                                    !ggml_cuda_tensors_overlap(ve.past, fwht) &&
++                                                    !ggml_cuda_tensors_overlap(ve.past, k_sr) &&
++                                                    !ggml_cuda_tensors_overlap(ve.past, v_sr) &&
++                                                    !ggml_cuda_tensors_overlap(ke.w, fwht) &&
++                                                    !ggml_cuda_tensors_overlap(ke.w, k_sr) &&
++                                                    !ggml_cuda_tensors_overlap(ke.w, v_sr) &&
++                                                    !ggml_cuda_tensors_overlap(ve.w, fwht) &&
++                                                    !ggml_cuda_tensors_overlap(ve.w, k_sr) &&
++                                                    !ggml_cuda_tensors_overlap(ve.w, v_sr) &&
++                                                    !ggml_cuda_tensors_overlap(ke.cell, x) &&
++                                                    (!w || !ggml_cuda_tensors_overlap(ke.cell, w)) &&
++                                                    (!f || !ggml_cuda_tensors_overlap(ke.cell, f)) &&
++                                                    !ggml_cuda_tensors_overlap(ke.cell, k_sr->src[1]) &&
++                                                    !ggml_cuda_tensors_overlap(ke.cell, v_sr->src[1]) &&
++                                                    !ggml_cuda_tensors_overlap(ve.cell, x) &&
++                                                    (!w || !ggml_cuda_tensors_overlap(ve.cell, w)) &&
++                                                    (!f || !ggml_cuda_tensors_overlap(ve.cell, f)) &&
++                                                    !ggml_cuda_tensors_overlap(ve.cell, k_sr->src[1]) &&
++                                                    !ggml_cuda_tensors_overlap(ve.cell, v_sr->src[1]) &&
+                                                     (!ke.dyn || (f != nullptr && !ggml_cuda_tensors_overlap(ke.dyn, fwht) &&
+                                                                  !ggml_cuda_tensors_overlap(ke.dyn, k_sr) && !ggml_cuda_tensors_overlap(ke.dyn, v_sr))) &&
+                                                     (!ve.dyn || (f != nullptr && !ggml_cuda_tensors_overlap(ve.dyn, fwht) &&
+                                                                  !ggml_cuda_tensors_overlap(ve.dyn, k_sr) && !ggml_cuda_tensors_overlap(ve.dyn, v_sr)));
+                                                 if (conv_safe) {
++                                                    const ggml_cuda_short_conv_args k_args = ke.args;
++                                                    const ggml_cuda_short_conv_args v_args = ve.args;
++                                                    for (int pi = 0; pi < (int) g_qkv_conv.pending.size(); ++pi) {
++                                                        if (pi != idx_k && pi != idx_v) {
++                                                            ggml_cuda_op_short_conv(*cuda_ctx, g_qkv_conv.pending[pi].args);
++                                                        }
++                                                    }
++                                                    g_qkv_conv.pending.clear();
+                                                     ggml_cuda_op_qkv_conv_fwht_set_rows(*cuda_ctx,
+                                                         x, w, l2, sc, f, fwht,
+-                                                        ke.args, k_l2, k_sc, k_sr->src[1], k_sr,
+-                                                        ve.args, v_rms, v_sr->src[1], v_sr);
+-                                                    const int hi = idx_k > idx_v ? idx_k : idx_v;
+-                                                    const int lo = idx_k < idx_v ? idx_k : idx_v;
+-                                                    g_qkv_conv.pending.erase(g_qkv_conv.pending.begin() + hi);
+-                                                    g_qkv_conv.pending.erase(g_qkv_conv.pending.begin() + lo);
++                                                        k_args, k_l2, k_sc, k_sr->src[1], k_sr,
++                                                        v_args, v_rms, v_sr->src[1], v_sr);
+                                                     return v_out - i;
+                                                 }
+                                             }
+@@ -1771,6 +1822,9 @@ static int ggml_cuda_try_fuse_l2_clip(ggml_backend_cuda_context * cuda_ctx, ggml
+                                 }
+                             }
+                         }
++                        if (!g_qkv_conv.pending.empty()) {
++                            ggml_cuda_qkv_conv_flush_all(cuda_ctx);
++                        }
+                         ggml_cuda_op_l2_clip_fwht128(*cuda_ctx, x, w, l2, sc, f, fwht);
+                         return n + 1;
+                     }
+@@ -1837,18 +1891,21 @@ static int ggml_cuda_try_fuse_l2_clip(ggml_backend_cuda_context * cuda_ctx, ggml
+                                 !ggml_cuda_tensors_overlap(mm, sy) &&
+                                 !ggml_cuda_tensors_overlap(mm_s, sw) &&
+                                 !ggml_cuda_tensors_overlap(mm_s, sy)) {
++                                ggml_cuda_qkv_conv_flush_for_range(cuda_ctx, cgraph, i, s_idx);
+                                 ggml_cuda_op_mul_mat_k16_l2_clip_sinks_f32(
+                                     *cuda_ctx, a_unpadded, m_padded, x, w, l2, sc, f, mm, sw, sy, mm_s);
+                                 return s_idx - i;
+                             }
+                         }
+                     }
++                    ggml_cuda_qkv_conv_flush_for_range(cuda_ctx, cgraph, i, i + n);
+                     ggml_cuda_op_mul_mat_k16_l2_clip_f32(*cuda_ctx, a_unpadded, m_padded, x, w, l2, sc, f, mm);
+                     return n;
+                 }
+             }
+         }
+ 
++        ggml_cuda_qkv_conv_flush_for_range(cuda_ctx, cgraph, i, i + n - 1);
+         ggml_cuda_op_l2_clip(*cuda_ctx, x, w, l2, sc, f, dst);
+         return n - 1;
+     }
+@@ -2790,6 +2847,7 @@ static int ggml_cuda_try_fuse_depth_mix(ggml_backend_cuda_context * cuda_ctx, gg
+     }
+ 
+     const bool use_planar = g_planar_dm.active && g_planar_dm.planar_mm2.find(mm2) != g_planar_dm.planar_mm2.end();
++    ggml_cuda_qkv_conv_flush_for_range(cuda_ctx, cgraph, i, i + n - 1);
+     ggml_cuda_op_depth_mix(*cuda_ctx, stack, cur, has_norm, eps, query, sm_scale, mm2, use_planar);
+     return n - 1;
+ }
+@@ -2901,6 +2959,7 @@ static int ggml_cuda_try_fuse_loop_ctrl(ggml_backend_cuda_context * cuda_ctx, gg
+         }
+     }
+ 
++    ggml_cuda_qkv_conv_flush_for_range(cuda_ctx, cgraph, i, i + n - 1);
+     ggml_cuda_op_loop_ctrl(*cuda_ctx, cur_r, msg_r, ggml_get_op_params_f32(nd[1], 0), wd, wg, wf, nd[3], dst);
+     return n - 1;
+ }
+@@ -3184,6 +3243,7 @@ static int ggml_cuda_try_fuse_short_conv_impl(
+ 
+     ggml_cuda_short_conv_args args = {};
+     if (stage_past) {
++        ggml_cuda_qkv_conv_flush_for_range(cuda_ctx, cgraph, i, k - 1);
+         past_scratch.alloc((size_t) K1 * C * S);
+         ggml_cuda_op_short_conv_copy_past(
+             *cuda_ctx, (const float *) past->data, past_scratch.get(),
+@@ -3237,6 +3297,7 @@ static int ggml_cuda_try_fuse_short_conv_impl(
+                 }
+             }
+         }
++        ggml_cuda_qkv_conv_flush_for_range(cuda_ctx, cgraph, i, k - 1);
+         ggml_cuda_op_short_conv_moe(
+             *cuda_ctx, args,
+             (const float *) moe_match->experts->data,
+@@ -3334,6 +3395,7 @@ static int ggml_cuda_try_fuse_short_conv_impl(
+                                         !ggml_cuda_tensors_overlap(mul_o, resid) && !ggml_cuda_tensors_overlap(mul_o, w) &&
+                                         !ggml_cuda_tensors_overlap(mul_o, stack) && !ggml_cuda_tensors_overlap(mul_o, query) &&
+                                         !ggml_cuda_tensors_overlap(mul_o, nw)) {
++                                        ggml_cuda_qkv_conv_flush_for_range(cuda_ctx, cgraph, i, dm_out + 3);
+                                         if (ggml_cuda_op_short_conv_depth_mix(
+                                                 *cuda_ctx, args, stack, dm_eps, query, dm_scale,
+                                                 nullptr, nw, ggml_get_op_params_f32(rms_o, 0), mul_o)) {
+@@ -3348,6 +3410,7 @@ static int ggml_cuda_try_fuse_short_conv_impl(
+                                 !ggml_cuda_tensors_overlap(dm_mm2, cur) && !ggml_cuda_tensors_overlap(dm_mm2, past) &&
+                                 !ggml_cuda_tensors_overlap(dm_mm2, resid) && !ggml_cuda_tensors_overlap(dm_mm2, w) &&
+                                 !ggml_cuda_tensors_overlap(dm_mm2, stack) && !ggml_cuda_tensors_overlap(dm_mm2, query)) {
++                                ggml_cuda_qkv_conv_flush_for_range(cuda_ctx, cgraph, i, dm_out);
+                                 if (ggml_cuda_op_short_conv_depth_mix(
+                                         *cuda_ctx, args, stack, dm_eps, query, dm_scale,
+                                         dm_mm2, nullptr, 0.0f, nullptr)) {
+@@ -3361,7 +3424,8 @@ static int ggml_cuda_try_fuse_short_conv_impl(
+         }
+     }
+ 
+-    // Phase 20c-1/1b: Defer clean K/V short_conv(K=4, S=1, Ts<=8, static or head-wise dyn) for fusion into qkv_conv_fwht_set_rows_f32
++    // Phase 20c-1/1b (V20.1 hardened): Defer clean K/V short_conv(K=4, S=1, Ts<=8, static or head-wise dyn)
++    // ONLY when the full downstream combined QKV consumer chain is structurally verified and conflict-free.
+     if (!qkv_conv_disabled() && moe_match == nullptr && resid == nullptr &&
+         (dyn == nullptr || (args.n_heads == C / 128 && args.run >= args.Ts)) &&
+         !stage_past && !stage_cur && S == 1 && K == 4 && Ts >= 1 && Ts <= 8 &&
+@@ -3391,18 +3455,146 @@ static int ggml_cuda_try_fuse_short_conv_impl(
+                 }
+             }
+             if (norm_idx >= 0) {
+-                bool alias_ok = true;
+-                for (int j = k; j < norm_idx; ++j) {
+-                    const ggml_tensor * nd = cgraph->nodes[j];
+-                    if (nd->op == GGML_OP_NONE || nd->op == GGML_OP_RESHAPE || nd->op == GGML_OP_VIEW ||
+-                        nd->op == GGML_OP_TRANSPOSE || nd->op == GGML_OP_PERMUTE) {
+-                        continue;
++                auto is_noop_v = [](ggml_op op) {
++                    return op == GGML_OP_RESHAPE || op == GGML_OP_VIEW || op == GGML_OP_PERMUTE || op == GGML_OP_TRANSPOSE;
++                };
++                auto kv_types_compatible = [](ggml_type kt, ggml_type vt) {
++                    return (kt == GGML_TYPE_Q8_0 && vt == GGML_TYPE_Q4_0) ||
++                           (kt == GGML_TYPE_Q8_0 && vt == GGML_TYPE_Q8_0) ||
++                           (kt == GGML_TYPE_F16  && vt == GGML_TYPE_F16);
++                };
++                auto verify_k_chain = [&](int ki, ggml_type & out_kt) -> bool {
++                    if (ki + 7 > cgraph->n_nodes) return false;
++                    const ggml_tensor * kl2   = cgraph->nodes[ki];
++                    const ggml_tensor * ksc   = cgraph->nodes[ki + 1];
++                    const ggml_tensor * kr1   = cgraph->nodes[ki + 2];
++                    const ggml_tensor * kfw   = cgraph->nodes[ki + 3];
++                    const ggml_tensor * kr2   = cgraph->nodes[ki + 4];
++                    const ggml_tensor * kv    = cgraph->nodes[ki + 5];
++                    const ggml_tensor * ksr   = cgraph->nodes[ki + 6];
++                    if (kl2->op != GGML_OP_L2_NORM || ksc->op != GGML_OP_SCALE || ksc->src[0] != kl2 ||
++                        kr1->op != GGML_OP_RESHAPE || kr1->src[0] != ksc ||
++                        !ggml_cuda_op_mul_mat_use_fwht(kfw) || kfw->src[1] != kr1 || kfw->src[0]->ne[0] != 128 ||
++                        kr2->op != GGML_OP_RESHAPE || kr2->src[0] != kfw ||
++                        kv->op != GGML_OP_VIEW || kv->src[0] != kr2 ||
++                        ksr->op != GGML_OP_SET_ROWS || ksr->src[0] != kv) {
++                        return false;
+                     }
+-                    const ggml_tensor * nd_w = (nd->op == GGML_OP_SET_ROWS && nd->src[2]) ? nd->src[2] : nd;
+-                    if (ggml_cuda_tensors_overlap(nd_w, cur) || ggml_cuda_tensors_overlap(nd_w, past) ||
+-                        ggml_cuda_tensors_overlap(nd_w, w) || !ggml_cuda_short_conv_cells_disjoint(nd_w, cell)) {
+-                        alias_ok = false;
+-                        break;
++                    out_kt = ksr->type;
++                    return out_kt == GGML_TYPE_Q8_0 || out_kt == GGML_TYPE_F16;
++                };
++                auto verify_v_chain = [&](int vi, ggml_type & out_vt) -> bool {
++                    if (vi + 6 > cgraph->n_nodes) return false;
++                    const ggml_tensor * vrms  = cgraph->nodes[vi];
++                    const ggml_tensor * vr1   = cgraph->nodes[vi + 1];
++                    const ggml_tensor * vfw   = cgraph->nodes[vi + 2];
++                    const ggml_tensor * vr2   = cgraph->nodes[vi + 3];
++                    const ggml_tensor * vv    = cgraph->nodes[vi + 4];
++                    const ggml_tensor * vsr   = cgraph->nodes[vi + 5];
++                    if (vrms->op != GGML_OP_RMS_NORM ||
++                        vr1->op != GGML_OP_RESHAPE || vr1->src[0] != vrms ||
++                        !ggml_cuda_op_mul_mat_use_fwht(vfw) || vfw->src[1] != vr1 || vfw->src[0]->ne[0] != 64 ||
++                        vr2->op != GGML_OP_RESHAPE || vr2->src[0] != vfw ||
++                        vv->op != GGML_OP_VIEW || vv->src[0] != vr2 ||
++                        vsr->op != GGML_OP_SET_ROWS || vsr->src[0] != vv) {
++                        return false;
++                    }
++                    out_vt = vsr->type;
++                    return out_vt == GGML_TYPE_Q4_0 || out_vt == GGML_TYPE_Q8_0 || out_vt == GGML_TYPE_F16;
++                };
++
++                bool qkv_chain_ok = false;
++                if (cgraph->nodes[norm_idx]->op == GGML_OP_L2_NORM) {
++                    ggml_type kt = GGML_TYPE_COUNT, vt = GGML_TYPE_COUNT;
++                    if (verify_k_chain(norm_idx, kt)) {
++                        int vi = norm_idx + 7;
++                        while (vi < cgraph->n_nodes && is_noop_v(cgraph->nodes[vi]->op)) {
++                            ++vi;
++                        }
++                        if (verify_v_chain(vi, vt) && kv_types_compatible(kt, vt)) {
++                            int qi = norm_idx - 1;
++                            while (qi >= 0 && is_noop_v(cgraph->nodes[qi]->op)) {
++                                --qi;
++                            }
++                            if (qi >= 2 && ggml_cuda_op_mul_mat_use_fwht(cgraph->nodes[qi]) &&
++                                cgraph->nodes[qi]->src[0]->ne[0] == 128 &&
++                                cgraph->nodes[qi - 1]->op == GGML_OP_RESHAPE &&
++                                cgraph->nodes[qi]->src[1] == cgraph->nodes[qi - 1]) {
++                                const ggml_tensor * q_dst = cgraph->nodes[qi - 1]->src[0];
++                                const bool q_has_f = q_dst && q_dst->op == GGML_OP_MUL;
++                                if (dyn == nullptr || q_has_f) {
++                                    qkv_chain_ok = true;
++                                }
++                            }
++                        }
++                    }
++                } else if (cgraph->nodes[norm_idx]->op == GGML_OP_RMS_NORM) {
++                    ggml_type vt = GGML_TYPE_COUNT;
++                    if (verify_v_chain(norm_idx, vt) && !g_qkv_conv.pending.empty()) {
++                        int ki = norm_idx - 1;
++                        while (ki >= 0 && is_noop_v(cgraph->nodes[ki]->op)) {
++                            --ki;
++                        }
++                        const int k_start = ki - 6;
++                        ggml_type kt = GGML_TYPE_COUNT;
++                        if (k_start >= 0 && verify_k_chain(k_start, kt) && kv_types_compatible(kt, vt)) {
++                            const ggml_tensor * kx = cgraph->nodes[k_start]->src[0];
++                            const ggml_tensor * k_base = (kx && kx->op == GGML_OP_RESHAPE && kx->data == kx->src[0]->data) ? kx->src[0] : kx;
++                            for (const auto & pe : g_qkv_conv.pending) {
++                                if (pe.dst == k_base && pe.args.Ts == Ts) {
++                                    qkv_chain_ok = true;
++                                    break;
++                                }
++                            }
++                        }
++                    }
++                }
++
++                bool alias_ok = qkv_chain_ok;
++                if (alias_ok) {
++                    for (int j = k; j < norm_idx; ++j) {
++                        const ggml_tensor * nd = cgraph->nodes[j];
++                        if (nd->op == GGML_OP_NONE || nd->op == GGML_OP_RESHAPE || nd->op == GGML_OP_VIEW ||
++                            nd->op == GGML_OP_TRANSPOSE || nd->op == GGML_OP_PERMUTE) {
++                            continue;
++                        }
++                        const ggml_tensor * nd_w = (nd->op == GGML_OP_SET_ROWS && nd->src[2]) ? nd->src[2] : nd;
++                        if (ggml_cuda_tensors_overlap(nd_w, cur) || ggml_cuda_tensors_overlap(nd_w, past) ||
++                            ggml_cuda_tensors_overlap(nd_w, w) || (dyn && ggml_cuda_tensors_overlap(nd_w, dyn)) ||
++                            ggml_cuda_tensors_overlap(nd_w, dst) ||
++                            !ggml_cuda_short_conv_cells_disjoint(nd_w, cell)) {
++                            alias_ok = false;
++                            break;
++                        }
++                        for (int s = 0; s < GGML_MAX_SRC; ++s) {
++                            const ggml_tensor * src = nd->src[s];
++                            if (!src) break;
++                            if (src == dst || src->view_src == dst ||
++                                !ggml_cuda_short_conv_cells_disjoint(src, cell) ||
++                                ggml_cuda_tensors_overlap(src, dst)) {
++                                alias_ok = false;
++                                break;
++                            }
++                        }
++                        if (!alias_ok) break;
++                    }
++                }
++                if (alias_ok) {
++                    for (const auto & pe : g_qkv_conv.pending) {
++                        if (!ggml_cuda_short_conv_cells_disjoint(cell, pe.cell) ||
++                            ggml_cuda_tensors_overlap(cell, pe.cur) || ggml_cuda_tensors_overlap(cell, pe.past) ||
++                            ggml_cuda_tensors_overlap(cell, pe.w) || (pe.dyn && ggml_cuda_tensors_overlap(cell, pe.dyn)) ||
++                            ggml_cuda_tensors_overlap(cell, pe.dst) ||
++                            ggml_cuda_tensors_overlap(dst, pe.cur) || ggml_cuda_tensors_overlap(dst, pe.past) ||
++                            ggml_cuda_tensors_overlap(dst, pe.w) || (pe.dyn && ggml_cuda_tensors_overlap(dst, pe.dyn)) ||
++                            ggml_cuda_tensors_overlap(dst, pe.cell) || ggml_cuda_tensors_overlap(dst, pe.dst) ||
++                            ggml_cuda_tensors_overlap(cur, pe.cell) || ggml_cuda_tensors_overlap(cur, pe.dst) ||
++                            ggml_cuda_tensors_overlap(past, pe.cell) || ggml_cuda_tensors_overlap(past, pe.dst) ||
++                            ggml_cuda_tensors_overlap(w, pe.cell) || ggml_cuda_tensors_overlap(w, pe.dst) ||
++                            (dyn && (ggml_cuda_tensors_overlap(dyn, pe.cell) || ggml_cuda_tensors_overlap(dyn, pe.dst)))) {
++                            alias_ok = false;
++                            break;
++                        }
+                     }
+                 }
+                 if (alias_ok && g_qkv_conv.pending.size() < 4) {
+@@ -3413,6 +3605,7 @@ static int ggml_cuda_try_fuse_short_conv_impl(
+         }
+     }
+ 
++    ggml_cuda_qkv_conv_flush_for_range(cuda_ctx, cgraph, i, k - 1);
+     ggml_cuda_op_short_conv(*cuda_ctx, args);
+     return n - 1;
+ }
+@@ -3702,6 +3895,7 @@ static int ggml_cuda_try_fuse_concat_rms_norm(ggml_backend_cuda_context * cuda_c
+     if (ggml_cuda_tensors_overlap(a_r, rms) || ggml_cuda_tensors_overlap(b_r, rms)) {
+         return 0;
+     }
++    ggml_cuda_qkv_conv_flush_for_range(cuda_ctx, cgraph, i, i + 1);
+     ggml_cuda_op_concat_rms_norm_f32(*cuda_ctx, a_r, b_r, rms, rms);
+     return 1;
+ }
+@@ -3776,6 +3970,9 @@ static int ggml_cuda_try_fuse_inkling2(ggml_backend_cuda_context * cuda_ctx, ggm
+             if (int n = ggml_cuda_try_fuse_short_conv(cuda_ctx, cgraph, i)) {
+                 return n;
+             }
++            if (ggml_cuda_qkv_conv_has_pending()) {
++                ggml_cuda_qkv_conv_flush_for_node(cuda_ctx, cgraph->nodes[i]);
++            }
+             if (int n = ggml_cuda_try_fuse_loop_ctrl(cuda_ctx, cgraph, i)) {
+                 return n;
+             }
+-- 
+2.43.0
+

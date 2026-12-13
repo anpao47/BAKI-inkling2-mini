@@ -1,0 +1,155 @@
+From 52029198e1ae81468cad435fc11bcd8780a9aae3 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Sat, 12 Dec 2026 23:32:33 -0500
+Subject: [PATCH 3/3] ggml-cuda: guard wave32 FWHT/QKV kernels for wave64 HIP
+ targets (V20.1 C3)
+
+---
+ ggml/src/ggml-cuda/fwht.cu |  5 +++++
+ ggml/src/ggml-cuda/norm.cu | 30 ++++++++++++++++++++++++++++++
+ 2 files changed, 35 insertions(+)
+
+diff --git a/ggml/src/ggml-cuda/fwht.cu b/ggml/src/ggml-cuda/fwht.cu
+index 6bb3a40dc..cc26b423e 100644
+--- a/ggml/src/ggml-cuda/fwht.cu
++++ b/ggml/src/ggml-cuda/fwht.cu
+@@ -252,6 +252,10 @@ static __global__ void fwht_set_rows_f32(
+         const int     n_chunks_per_row,
+         const size_t  dst_nb1,
+         const float   scale) {
++#if defined(GGML_USE_HIP) && (defined(__GFX9__) || defined(__GFX8__))
++    GGML_UNUSED_VARS(src, row_ids, dst, n_chunks_total, n_chunks_per_row, dst_nb1, scale);
++    NO_DEVICE_CODE;
++#else
+     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
+     static_assert(warp_size == 32, "fwht_set_rows_f32 requires warp_size == 32");
+     static_assert(N == 64 || N == 128, "fwht_set_rows_f32 supports N=64 or 128");
+@@ -356,6 +360,7 @@ static __global__ void fwht_set_rows_f32(
+             dst_h[j * warp_size + lane] = ggml_cuda_cast<half>(reg[j]);
+         }
+     }
++#endif // defined(GGML_USE_HIP) && (defined(__GFX9__) || defined(__GFX8__))
+ }
+ 
+ bool ggml_cuda_op_fwht_set_rows(ggml_backend_cuda_context & ctx, const ggml_tensor * src, const ggml_tensor * row_ids, ggml_tensor * dst) {
+diff --git a/ggml/src/ggml-cuda/norm.cu b/ggml/src/ggml-cuda/norm.cu
+index 0bad5f13b..e40cdfab2 100644
+--- a/ggml/src/ggml-cuda/norm.cu
++++ b/ggml/src/ggml-cuda/norm.cu
+@@ -1343,6 +1343,10 @@ static __global__ void l2_clip_fwht128_f32(
+         const float scale,
+         const float bias,
+         const float fwht_scale) {
++#if defined(GGML_USE_HIP) && (defined(__GFX9__) || defined(__GFX8__))
++    GGML_UNUSED_VARS(x, w, f, dst, nchannels, nsamples, stride_row, stride_channel, stride_sample, w_stride_row, w_stride_channel, w_stride_sample, f_stride_channel, f_stride_sample, eps, scale, bias, fwht_scale);
++    NO_DEVICE_CODE;
++#else
+     ggml_cuda_pdl_lc();
+     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
+     static_assert(warp_size == 32, "l2_clip_fwht128_f32 requires warp_size == 32");
+@@ -1413,6 +1417,7 @@ static __global__ void l2_clip_fwht128_f32(
+             }
+         }
+     }
++#endif // defined(GGML_USE_HIP) && (defined(__GFX9__) || defined(__GFX8__))
+ }
+ 
+ void ggml_cuda_op_l2_clip_fwht128(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * w,
+@@ -1470,6 +1475,10 @@ static __global__ void rms_norm_fwht64_f32(
+         const int64_t stride_sample,
+         const float eps,
+         const float fwht_scale) {
++#if defined(GGML_USE_HIP) && (defined(__GFX9__) || defined(__GFX8__))
++    GGML_UNUSED_VARS(x, dst, nchannels, nsamples, stride_row, stride_channel, stride_sample, eps, fwht_scale);
++    NO_DEVICE_CODE;
++#else
+     ggml_cuda_pdl_lc();
+     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
+     static_assert(warp_size == 32, "rms_norm_fwht64_f32 requires warp_size == 32");
+@@ -1518,6 +1527,7 @@ static __global__ void rms_norm_fwht64_f32(
+             ((float4 *) dstc)[lane] = make_float4(r0, r1, r2, r3);
+         }
+     }
++#endif // defined(GGML_USE_HIP) && (defined(__GFX9__) || defined(__GFX8__))
+ }
+ 
+ void ggml_cuda_op_rms_norm_fwht64(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * rms_norm, ggml_tensor * dst) {
+@@ -1562,6 +1572,10 @@ static __global__ void l2_clip_fwht128_set_rows_f32(
+         const float scale,
+         const float bias,
+         const float fwht_scale) {
++#if defined(GGML_USE_HIP) && (defined(__GFX9__) || defined(__GFX8__))
++    GGML_UNUSED_VARS(x, w, f, row_ids, dst, ntokens, stride_row, stride_channel, w_stride_row, w_stride_channel, f_stride_channel, dst_nb1, eps, scale, bias, fwht_scale);
++    NO_DEVICE_CODE;
++#else
+     ggml_cuda_pdl_lc();
+     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
+     static_assert(warp_size == 32, "l2_clip_fwht128_set_rows_f32 requires warp_size == 32");
+@@ -1682,6 +1696,7 @@ static __global__ void l2_clip_fwht128_set_rows_f32(
+             }
+         }
+     }
++#endif // defined(GGML_USE_HIP) && (defined(__GFX9__) || defined(__GFX8__))
+ }
+ 
+ template <ggml_type dst_type>
+@@ -1766,6 +1781,10 @@ static __global__ void rms_norm_fwht64_set_rows_f32(
+         const int64_t dst_nb1,
+         const float eps,
+         const float fwht_scale) {
++#if defined(GGML_USE_HIP) && (defined(__GFX9__) || defined(__GFX8__))
++    GGML_UNUSED_VARS(x, row_ids, dst, ntokens, stride_row, stride_channel, dst_nb1, eps, fwht_scale);
++    NO_DEVICE_CODE;
++#else
+     ggml_cuda_pdl_lc();
+     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
+     static_assert(warp_size == 32, "rms_norm_fwht64_set_rows_f32 requires warp_size == 32");
+@@ -1887,6 +1906,7 @@ static __global__ void rms_norm_fwht64_set_rows_f32(
+             dst_head[lane * 4 + 3] = ggml_cuda_cast<half>(r3);
+         }
+     }
++#endif // defined(GGML_USE_HIP) && (defined(__GFX9__) || defined(__GFX8__))
+ }
+ 
+ void ggml_cuda_op_rms_norm_fwht64_set_rows(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * rms_norm,
+@@ -2043,6 +2063,10 @@ struct qkv_fwht_params {
+ 
+ template <ggml_type k_type, ggml_type v_type, bool q_has_w, bool q_has_f>
+ static __global__ void qkv_fwht_set_rows_f32(const qkv_fwht_params p) {
++#if defined(GGML_USE_HIP) && (defined(__GFX9__) || defined(__GFX8__))
++    GGML_UNUSED(p);
++    NO_DEVICE_CODE;
++#else
+     ggml_cuda_pdl_lc();
+     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
+     static_assert(warp_size == 32, "qkv_fwht_set_rows_f32 requires warp_size == 32");
+@@ -2294,6 +2318,7 @@ static __global__ void qkv_fwht_set_rows_f32(const qkv_fwht_params p) {
+             }
+         }
+     }
++#endif // defined(GGML_USE_HIP) && (defined(__GFX9__) || defined(__GFX8__))
+ }
+ 
+ template <ggml_type k_type, ggml_type v_type>
+@@ -2425,6 +2450,10 @@ struct qkv_conv_fwht_params {
+ template <ggml_type k_type, ggml_type v_type, bool q_has_w, bool q_has_f>
+ __launch_bounds__(32, 4)
+ static __global__ void qkv_conv_fwht_set_rows_f32(const qkv_conv_fwht_params p) {
++#if defined(GGML_USE_HIP) && (defined(__GFX9__) || defined(__GFX8__))
++    GGML_UNUSED(p);
++    NO_DEVICE_CODE;
++#else
+     ggml_cuda_pdl_lc();
+     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
+     static_assert(warp_size == 32, "qkv_conv_fwht_set_rows_f32 requires warp_size == 32");
+@@ -2742,6 +2771,7 @@ static __global__ void qkv_conv_fwht_set_rows_f32(const qkv_conv_fwht_params p)
+             }
+         }
+     }
++#endif // defined(GGML_USE_HIP) && (defined(__GFX9__) || defined(__GFX8__))
+ }
+ 
+ template <ggml_type k_type, ggml_type v_type>
+-- 
+2.43.0
+

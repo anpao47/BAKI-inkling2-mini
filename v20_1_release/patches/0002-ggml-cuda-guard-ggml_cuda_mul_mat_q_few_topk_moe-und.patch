@@ -1,0 +1,61 @@
+From b53fd4790aa8a6679019b81e11f6a4cba6932133 Mon Sep 17 00:00:00 2001
+From: neonlab <neonlab@local>
+Date: Sat, 12 Dec 2026 23:32:33 -0500
+Subject: [PATCH 2/3] ggml-cuda: guard ggml_cuda_mul_mat_q_few_topk_moe under
+ !GGML_USE_MUSA (V20.1 C2)
+
+---
+ ggml/src/ggml-cuda/mmq-few.cu | 29 ++++++++++++++++++-----------
+ 1 file changed, 18 insertions(+), 11 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/mmq-few.cu b/ggml/src/ggml-cuda/mmq-few.cu
+index e3c9b3d31..663185d52 100644
+--- a/ggml/src/ggml-cuda/mmq-few.cu
++++ b/ggml/src/ggml-cuda/mmq-few.cu
+@@ -2571,6 +2571,20 @@ bool ggml_cuda_should_use_mmq_few(const ggml_tensor * src0, const ggml_tensor *
+     return ggml_cuda_is_aligned(src0, x_alignment) && ggml_cuda_is_aligned(src1, 16);
+ }
+ 
++bool ggml_cuda_mul_mat_q_few_topk_moe(
++        ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1,
++        const ggml_tensor * ids, ggml_tensor * dst, const ggml_cuda_topk_moe_quant_params & topk) {
++    const int cc = ggml_cuda_info().devices[ctx.device].cc;
++    if (!mmq_few_use_wmma(cc) || src1->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32) {
++        return false;
++    }
++    if (!ggml_cuda_should_use_mmq_few(src0, src1, ids, dst, cc)) {
++        return false;
++    }
++    ggml_cuda_mul_mat_q_few_wmma(ctx, src0, src1, ids, dst, &topk);
++    return true;
++}
++
+ #else // !defined(GGML_USE_MUSA)
+ 
+ void ggml_cuda_mul_mat_q_few(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
+@@ -2584,18 +2598,11 @@ bool ggml_cuda_should_use_mmq_few(const ggml_tensor * src0, const ggml_tensor *
+     return false;
+ }
+ 
+-#endif // !defined(GGML_USE_MUSA)
+-
+ bool ggml_cuda_mul_mat_q_few_topk_moe(
+         ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1,
+         const ggml_tensor * ids, ggml_tensor * dst, const ggml_cuda_topk_moe_quant_params & topk) {
+-    const int cc = ggml_cuda_info().devices[ctx.device].cc;
+-    if (!mmq_few_use_wmma(cc) || src1->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32) {
+-        return false;
+-    }
+-    if (!ggml_cuda_should_use_mmq_few(src0, src1, ids, dst, cc)) {
+-        return false;
+-    }
+-    ggml_cuda_mul_mat_q_few_wmma(ctx, src0, src1, ids, dst, &topk);
+-    return true;
++    GGML_UNUSED_VARS(ctx, src0, src1, ids, dst, topk);
++    return false;
+ }
++
++#endif // !defined(GGML_USE_MUSA)
+-- 
+2.43.0
+
