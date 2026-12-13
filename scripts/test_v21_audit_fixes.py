@@ -87,6 +87,7 @@ import run_track6_swebench80_plan2_v2 as t6  # noqa: E402
 import run_track7_swebench80_v20 as t7  # noqa: E402
 import run_track8_multirepo_v20 as t8  # noqa: E402
 import run_track9_s5select_v4 as t9  # noqa: E402
+import run_track9_pairwise_judge_1c as t9c  # noqa: E402
 import v10_bench_harness as v10  # noqa: E402
 import run_stageB3_auto_escalate_smoke as b3  # noqa: E402
 
@@ -733,6 +734,101 @@ class TestP01RoutingGradingSeparationAndManifests(unittest.TestCase):
         # Incomplete entry
         with self.assertRaises(ValueError):
             t9.validate_manifest_tasks([{"instance_id": "c__3", "repo": "c/c", "repo_key": "django"}])
+
+
+class TestComponent1CPairwiseJudge(unittest.TestCase):
+    """Component 1C: Position-swap mapping, wins in either direction, ties, invalid answers, 3-way cycles."""
+
+    def test_parse_and_swapped_reconciliation_all_cases(self) -> None:
+        # Valid JSON extraction (raw and fenced)
+        self.assertEqual(t9c.parse_judge_verdict('{"winner": "1", "reason": "cleaner"}')["winner"], "1")
+        self.assertEqual(t9c.parse_judge_verdict('```json\n{"winner": "2", "reason": "handles edge"}\n```')["winner"], "2")
+        self.assertEqual(t9c.parse_judge_verdict('{"winner": "tie", "reason": "same"}')["winner"], "tie")
+        self.assertEqual(t9c.parse_judge_verdict("not json at all")["winner"], "invalid")
+        self.assertEqual(t9c.parse_judge_verdict('{"winner": "3"}')["winner"], "invalid")
+
+        # Consistent win for sha_a (Pass A="1", Pass B="2")
+        r_a = t9c.reconcile_swapped_verdicts("shaA", "shaB", {"winner": "1"}, {"winner": "2"})
+        self.assertEqual(r_a["winner_sha"], "shaA")
+        self.assertEqual(r_a["outcome"], "consistent_win")
+
+        # Consistent win for sha_b (Pass A="2", Pass B="1")
+        r_b = t9c.reconcile_swapped_verdicts("shaA", "shaB", {"winner": "2"}, {"winner": "1"})
+        self.assertEqual(r_b["winner_sha"], "shaB")
+        self.assertEqual(r_b["outcome"], "consistent_win")
+
+        # Position bias (both passes pick "1") -> disagreement / no winner
+        r_bias = t9c.reconcile_swapped_verdicts("shaA", "shaB", {"winner": "1"}, {"winner": "1"})
+        self.assertEqual(r_bias["winner_sha"], "")
+        self.assertEqual(r_bias["outcome"], "position_disagreement")
+
+        # Consistent tie
+        r_tie = t9c.reconcile_swapped_verdicts("shaA", "shaB", {"winner": "tie"}, {"winner": "tie"})
+        self.assertEqual(r_tie["winner_sha"], "")
+        self.assertEqual(r_tie["outcome"], "consistent_tie")
+
+        # Invalid output in either pass -> invalid_output / no winner
+        r_inv = t9c.reconcile_swapped_verdicts("shaA", "shaB", {"winner": "1"}, {"winner": "invalid"})
+        self.assertEqual(r_inv["winner_sha"], "")
+        self.assertEqual(r_inv["outcome"], "invalid_output")
+
+    def test_tournament_clear_winner_and_3way_cycle_fallback(self) -> None:
+        # Clear winner: shaC beats both shaA and shaB
+        t_clear = t9c.rank_top_tier_with_pairwise_tournament(
+            ["shaA", "shaB", "shaC"],
+            [
+                {"sha_a": "shaA", "sha_b": "shaB", "winner_sha": "shaA"},
+                {"sha_a": "shaA", "sha_b": "shaC", "winner_sha": "shaC"},
+                {"sha_a": "shaB", "sha_b": "shaC", "winner_sha": "shaC"},
+            ],
+        )
+        self.assertEqual(t_clear["selected_tree_sha"], "shaC")
+        self.assertTrue(t_clear["changed_from_track1a"])
+        self.assertFalse(t_clear["cycle_detected"])
+
+        # 3-way cycle: A > B > C > A -> cycle_detected=True, falls back cleanly to Track 1A order (shaA)
+        t_cyc = t9c.rank_top_tier_with_pairwise_tournament(
+            ["shaA", "shaB", "shaC"],
+            [
+                {"sha_a": "shaA", "sha_b": "shaB", "winner_sha": "shaA"},
+                {"sha_a": "shaB", "sha_b": "shaC", "winner_sha": "shaB"},
+                {"sha_a": "shaA", "sha_b": "shaC", "winner_sha": "shaC"},
+            ],
+        )
+        self.assertTrue(t_cyc["cycle_detected"])
+        self.assertEqual(t_cyc["selected_tree_sha"], "shaA")
+        self.assertFalse(t_cyc["changed_from_track1a"])
+
+    def test_offline_cache_replay_and_miss_handling(self) -> None:
+        task = {"instance_id": "demo__1", "repo": "demo/demo", "version": "1.0"}
+        ckey = t9c.pair_cache_key("demo__1", "shaB", "shaA")
+        cache = {
+            ckey: {
+                "cache_key": ckey,
+                "instance_id": "demo__1",
+                "sha_a": "shaA",
+                "sha_b": "shaB",
+                "winner_sha": "shaB",
+                "outcome": "consistent_win",
+                "consistent": True,
+                "energy_j": 42.5,
+                "wall_s": 1.2,
+            }
+        }
+        hit = t9c.judge_pair_position_swapped(
+            task, "shaB", "diffB", {}, "shaA", "diffA", {},
+            cache=cache, cache_path=None, guard=None, enable_gpu=False,
+        )
+        self.assertTrue(hit["from_cache"])
+        self.assertEqual(hit["winner_sha"], "shaB")
+        self.assertAlmostEqual(hit["energy_j"], 42.5)
+
+        miss = t9c.judge_pair_position_swapped(
+            task, "shaA", "diffA", {}, "shaC", "diffC", {},
+            cache=cache, cache_path=None, guard=None, enable_gpu=False,
+        )
+        self.assertTrue(miss["cache_miss"])
+        self.assertEqual(miss["outcome"], "cache_miss_offline")
 
 
 if __name__ == "__main__":

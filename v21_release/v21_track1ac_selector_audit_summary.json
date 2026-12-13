@@ -1,0 +1,313 @@
+{
+  "date": "2026-12-12",
+  "verdict": "REJECT_1C_KEEP_TRACK1A",
+  "summary": "Position-swapped pairwise diff judging (1C) on IQ3_S achieved 75.0%-88.2% swap consistency, 0 invalid outputs, and 0 cycles, but produced net selection regressions (-2 on seven_arm_v21_ref, 0 on v19_pool_5arm, -1 on v20_AB_2arm) while adding 102-311 kJ. Rejected per predeclared gate.",
+  "track1a_v20_cost_reconciliation": {
+    "common_first_pass_energy_kj": 1778.8646,
+    "plan2v2_A": {
+      "arm_energy_kj": 1740.73,
+      "total_energy_kj": 3519.5914,
+      "solves": 71,
+      "kj_per_solve": 49.57
+    },
+    "plan2v2_B": {
+      "arm_energy_kj": 1797.78,
+      "total_energy_kj": 3576.6452,
+      "solves": 69,
+      "kj_per_solve": 51.84
+    }
+  },
+  "track1a_s4_comparability_audit": {
+    "m50_count": 19,
+    "holdout50_count": 17,
+    "m50_repro_scripts_present": 0,
+    "holdout50_repro_scripts_present": 0,
+    "v18_cand_D_coverage": 18,
+    "note": "S4 combines V15 m50 (19 misses) and V17 holdout50 (17 misses) across different runtimes; V18 cand_D ran on 18/36 misses only."
+  },
+  "track1a_unblocked_pools": {
+    "v20_AB_2arm": {
+      "eligible_miss_ids": 36,
+      "pass1_prior_solves": 64,
+      "available_candidates_total": 72,
+      "unique_valid_patches_total": 58,
+      "retrospective_rescues": 8,
+      "retrospective_total_solves_n100": 72,
+      "oracle_rescues": 10,
+      "oracle_ceiling_n100": 74,
+      "selection_efficiency_pct": 80.0,
+      "regressions_on_pass1_passes": 0,
+      "abstentions": 2,
+      "unresolved_ties": 17,
+      "tasks_with_no_base_passing_tests": 3,
+      "estimated_total_energy_kj": 5317.37,
+      "estimated_kj_per_solve": 73.85,
+      "rescued_ids": [
+        "django__django-14376",
+        "django__django-15503",
+        "pylint-dev__pylint-6386",
+        "sympy__sympy-15349",
+        "sympy__sympy-18698",
+        "django__django-17084",
+        "django__django-16032",
+        "django__django-14725"
+      ],
+      "missed_oracle_ids": [
+        "django__django-16877",
+        "django__django-16454"
+      ]
+    },
+    "v19_pool_5arm": {
+      "eligible_miss_ids": 36,
+      "pass1_prior_solves": 64,
+      "available_candidates_total": 162,
+      "unique_valid_patches_total": 102,
+      "retrospective_rescues": 11,
+      "retrospective_total_solves_n100": 75,
+      "oracle_rescues": 15,
+      "oracle_ceiling_n100": 79,
+      "selection_efficiency_pct": 73.33,
+      "regressions_on_pass1_passes": 0,
+      "abstentions": 2,
+      "unresolved_ties": 18,
+      "tasks_with_no_base_passing_tests": 4,
+      "estimated_total_energy_kj": 8861.42,
+      "estimated_kj_per_solve": 118.15,
+      "rescued_ids": [
+        "django__django-14376",
+        "django__django-15503",
+        "django__django-16877",
+        "sympy__sympy-23413",
+        "sympy__sympy-15349",
+        "sympy__sympy-15599",
+        "django__django-16454",
+        "django__django-16642",
+        "django__django-17084",
+        "django__django-15732",
+        "django__django-16032"
+      ],
+      "missed_oracle_ids": [
+        "pylint-dev__pylint-6386",
+        "sympy__sympy-18698",
+        "sympy__sympy-19495",
+        "django__django-15916"
+      ]
+    },
+    "seven_arm_v21_ref": {
+      "eligible_miss_ids": 36,
+      "pass1_prior_solves": 64,
+      "available_candidates_total": 234,
+      "unique_valid_patches_total": 149,
+      "retrospective_rescues": 11,
+      "retrospective_total_solves_n100": 75,
+      "oracle_rescues": 16,
+      "oracle_ceiling_n100": 80,
+      "selection_efficiency_pct": 68.75,
+      "regressions_on_pass1_passes": 0,
+      "abstentions": 1,
+      "unresolved_ties": 20,
+      "tasks_with_no_base_passing_tests": 2,
+      "estimated_total_energy_kj": 12399.93,
+      "estimated_kj_per_solve": 165.33,
+      "rescued_ids": [
+        "django__django-14376",
+        "django__django-15503",
+        "django__django-16877",
+        "pylint-dev__pylint-6386",
+        "sympy__sympy-15349",
+        "sympy__sympy-15599",
+        "django__django-16454",
+        "django__django-16642",
+        "django__django-17084",
+        "django__django-15732",
+        "django__django-16032"
+      ],
+      "missed_oracle_ids": [
+        "sympy__sympy-23413",
+        "sympy__sympy-18698",
+        "sympy__sympy-19495",
+        "django__django-15916",
+        "django__django-14725"
+      ]
+    }
+  },
+  "track1a_multirepo23": {
+    "eligible_miss_ids": 10,
+    "pass1_prior_solves": 13,
+    "retrospective_rescues": 3,
+    "retrospective_total_solves": 16,
+    "oracle_rescues": 3,
+    "oracle_ceiling": 16,
+    "unresolved_ties": 8,
+    "abstentions": 1
+  },
+  "track1c_gpu_guard_summary": {
+    "peak_junction_c": 82.0,
+    "peak_mem_c": 84.0,
+    "min_vram_free_mib": 1931.26,
+    "mean_power_w": 168.66,
+    "thermal_pauses": 0,
+    "thermal_pause_total_s": 0.0
+  },
+  "track1c_pools": {
+    "seven_arm_v21_ref": {
+      "track1a_solves": {
+        "resolved": 75,
+        "total": 100,
+        "rate_pct": 75.0,
+        "wilson_95_ci_pct": [
+          65.7,
+          82.45
+        ]
+      },
+      "track1ac_solves": {
+        "resolved": 73,
+        "total": 100,
+        "rate_pct": 73.0,
+        "wilson_95_ci_pct": [
+          63.57,
+          80.73
+        ]
+      },
+      "oracle_solves": 80,
+      "net_gain": -2,
+      "gained_ids": [],
+      "regressed_ids": [
+        "django__django-16877",
+        "pylint-dev__pylint-6386"
+      ],
+      "changed_tasks": 13,
+      "paired_mcnemar_1ac_vs_1a": {
+        "n": 100,
+        "base_resolved": 75,
+        "cand_resolved": 73,
+        "delta_pp": -2.0,
+        "both_pass": 73,
+        "cand_only_wins": 0,
+        "base_only_wins": 2,
+        "both_fail": 25,
+        "mcnemar_exact_p": 0.5
+      },
+      "pairs_evaluated": 52,
+      "pairs_from_cache": 0,
+      "pairs_consistent_win": 35,
+      "pairs_consistent_tie": 4,
+      "pairs_position_disagreement": 13,
+      "pairs_invalid_output": 0,
+      "pairs_cache_miss": 0,
+      "cycles_detected": 0,
+      "position_swap_agreement_rate_pct": 75.0,
+      "incremental_judge_wall_s": 1840.07,
+      "incremental_judge_energy_kj": 311.12,
+      "incremental_kj_per_net_gain": null,
+      "total_energy_kj": 12711.05,
+      "total_kj_per_solve": 174.12
+    },
+    "v19_pool_5arm": {
+      "track1a_solves": {
+        "resolved": 75,
+        "total": 100,
+        "rate_pct": 75.0,
+        "wilson_95_ci_pct": [
+          65.7,
+          82.45
+        ]
+      },
+      "track1ac_solves": {
+        "resolved": 75,
+        "total": 100,
+        "rate_pct": 75.0,
+        "wilson_95_ci_pct": [
+          65.7,
+          82.45
+        ]
+      },
+      "oracle_solves": 79,
+      "net_gain": 0,
+      "gained_ids": [
+        "pylint-dev__pylint-6386"
+      ],
+      "regressed_ids": [
+        "django__django-16454"
+      ],
+      "changed_tasks": 9,
+      "paired_mcnemar_1ac_vs_1a": {
+        "n": 100,
+        "base_resolved": 75,
+        "cand_resolved": 75,
+        "delta_pp": 0.0,
+        "both_pass": 74,
+        "cand_only_wins": 1,
+        "base_only_wins": 1,
+        "both_fail": 24,
+        "mcnemar_exact_p": 1.0
+      },
+      "pairs_evaluated": 46,
+      "pairs_from_cache": 18,
+      "pairs_consistent_win": 31,
+      "pairs_consistent_tie": 8,
+      "pairs_position_disagreement": 7,
+      "pairs_invalid_output": 0,
+      "pairs_cache_miss": 0,
+      "cycles_detected": 0,
+      "position_swap_agreement_rate_pct": 84.78,
+      "incremental_judge_wall_s": 1593.53,
+      "incremental_judge_energy_kj": 270.48,
+      "incremental_kj_per_net_gain": null,
+      "total_energy_kj": 9131.9,
+      "total_kj_per_solve": 121.76
+    },
+    "v20_AB_2arm": {
+      "track1a_solves": {
+        "resolved": 72,
+        "total": 100,
+        "rate_pct": 72.0,
+        "wilson_95_ci_pct": [
+          62.51,
+          79.86
+        ]
+      },
+      "track1ac_solves": {
+        "resolved": 71,
+        "total": 100,
+        "rate_pct": 71.0,
+        "wilson_95_ci_pct": [
+          61.46,
+          78.99
+        ]
+      },
+      "oracle_solves": 74,
+      "net_gain": -1,
+      "gained_ids": [],
+      "regressed_ids": [
+        "pylint-dev__pylint-6386"
+      ],
+      "changed_tasks": 5,
+      "paired_mcnemar_1ac_vs_1a": {
+        "n": 100,
+        "base_resolved": 72,
+        "cand_resolved": 71,
+        "delta_pp": -1.0,
+        "both_pass": 71,
+        "cand_only_wins": 0,
+        "base_only_wins": 1,
+        "both_fail": 28,
+        "mcnemar_exact_p": 1.0
+      },
+      "pairs_evaluated": 17,
+      "pairs_from_cache": 8,
+      "pairs_consistent_win": 14,
+      "pairs_consistent_tie": 1,
+      "pairs_position_disagreement": 2,
+      "pairs_invalid_output": 0,
+      "pairs_cache_miss": 0,
+      "cycles_detected": 0,
+      "position_swap_agreement_rate_pct": 88.24,
+      "incremental_judge_wall_s": 606.72,
+      "incremental_judge_energy_kj": 101.99,
+      "incremental_kj_per_net_gain": null,
+      "total_energy_kj": 5419.36,
+      "total_kj_per_solve": 76.33
+    }
+  }
+}
