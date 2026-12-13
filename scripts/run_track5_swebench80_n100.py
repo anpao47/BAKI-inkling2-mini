@@ -301,6 +301,132 @@ def _discover_sphinx_tests(root: Path, mod_files: list[str], diff_syms: list[str
     return targets[:2]
 
 
+def _discover_pytest_tests(root: Path, mod_files: list[str], diff_syms: list[str]) -> list[str]:
+    tests_dir = root / "testing"
+    if not tests_dir.is_dir():
+        return []
+    targets: list[str] = []
+    seen: set[str] = set()
+
+    def add_rel(rel: str) -> None:
+        if rel not in seen and (root / rel).is_file():
+            seen.add(rel)
+            targets.append(rel)
+
+    for mf in mod_files:
+        if t2._is_tracked_test_file(mf) or not mf.endswith(".py"):
+            continue
+        stem = Path(mf).stem.lstrip("_")
+        for pat in (f"test_{stem}.py", f"**/test_{stem}.py", f"**/test_*{stem}*.py"):
+            for cand in sorted(tests_dir.glob(pat), key=lambda x: (len(x.parts), len(x.name)))[:2]:
+                add_rel(str(cand.relative_to(root)))
+
+    if len(targets) < 3:
+        for sym in diff_syms[:4]:
+            if len(sym) < 5:
+                continue
+            try:
+                proc = subprocess.run(
+                    ["grep", "-rlIF", "--include=test_*.py", sym, str(tests_dir)],
+                    cwd=str(root),
+                    capture_output=True,
+                    text=True,
+                    timeout=8,
+                )
+                for ln in proc.stdout.splitlines()[:3]:
+                    add_rel(str(Path(ln).relative_to(root)))
+            except Exception:
+                pass
+    return targets[:3]
+
+
+def _discover_pylint_tests(root: Path, mod_files: list[str], diff_syms: list[str]) -> list[str]:
+    tests_dir = root / "tests"
+    if not tests_dir.is_dir():
+        return []
+    targets: list[str] = []
+    seen: set[str] = set()
+
+    def add_rel(rel: str) -> None:
+        if rel not in seen and (root / rel).is_file():
+            seen.add(rel)
+            targets.append(rel)
+
+    for mf in mod_files:
+        if t2._is_tracked_test_file(mf) or not mf.endswith(".py"):
+            continue
+        stem = Path(mf).stem.lstrip("_")
+        for pat in (
+            f"**/unittest_{stem}.py",
+            f"**/test_{stem}.py",
+            f"**/unittest_*{stem}*.py",
+            f"**/test_*{stem}*.py",
+        ):
+            for cand in sorted(tests_dir.glob(pat), key=lambda x: (len(x.parts), len(x.name)))[:2]:
+                add_rel(str(cand.relative_to(root)))
+
+    if len(targets) < 3:
+        for sym in diff_syms[:4]:
+            if len(sym) < 5:
+                continue
+            try:
+                proc = subprocess.run(
+                    ["grep", "-rlIF", "--include=*.py", sym, str(tests_dir)],
+                    cwd=str(root),
+                    capture_output=True,
+                    text=True,
+                    timeout=8,
+                )
+                for ln in proc.stdout.splitlines()[:4]:
+                    p = Path(ln)
+                    if p.name.startswith(("test_", "unittest_")):
+                        add_rel(str(p.relative_to(root)))
+            except Exception:
+                pass
+    return targets[:3]
+
+
+def _discover_requests_tests(root: Path, mod_files: list[str], diff_syms: list[str]) -> list[str]:
+    tests_dir = root / "tests"
+    if not tests_dir.is_dir():
+        return []
+    targets: list[str] = []
+    seen: set[str] = set()
+
+    def add_rel(rel: str) -> None:
+        if rel not in seen and (root / rel).is_file():
+            seen.add(rel)
+            targets.append(rel)
+
+    for mf in mod_files:
+        if t2._is_tracked_test_file(mf) or not mf.endswith(".py"):
+            continue
+        stem = Path(mf).stem
+        for pat in (f"test_{stem}.py", f"test_*{stem}*.py"):
+            for cand in sorted(tests_dir.glob(pat), key=lambda x: len(x.name))[:2]:
+                add_rel(str(cand.relative_to(root)))
+
+    for sym in diff_syms[:4]:
+        if len(sym) < 5:
+            continue
+        try:
+            proc = subprocess.run(
+                ["grep", "-rlIF", "--include=test_*.py", sym, str(tests_dir)],
+                cwd=str(root),
+                capture_output=True,
+                text=True,
+                timeout=8,
+            )
+            for ln in proc.stdout.splitlines()[:3]:
+                add_rel(str(Path(ln).relative_to(root)))
+        except Exception:
+            pass
+
+    if not targets and (tests_dir / "test_requests.py").is_file():
+        add_rel("tests/test_requests.py")
+    return targets[:3]
+
+
 def discover_base_module_tests(root: Path, repo_key: str, mod_files: list[str], diff_text: str) -> list[str]:
     clean_src = [f for f in mod_files if not t2._is_tracked_test_file(f)]
     if not clean_src:
@@ -312,6 +438,12 @@ def discover_base_module_tests(root: Path, repo_key: str, mod_files: list[str], 
         return _discover_django_tests(root, clean_src, diff_syms)
     if repo_key == "sphinx":
         return _discover_sphinx_tests(root, clean_src, diff_syms)
+    if repo_key == "pytest":
+        return _discover_pytest_tests(root, clean_src, diff_syms)
+    if repo_key == "pylint":
+        return _discover_pylint_tests(root, clean_src, diff_syms)
+    if repo_key == "requests":
+        return _discover_requests_tests(root, clean_src, diff_syms)
     return []
 
 
@@ -384,25 +516,25 @@ def run_base_module_tests(
     }
 
 
-def _cleanup_tmp_repros(since_ts: float | None = None) -> None:
-    tmp = Path("/tmp")
-    fixed = tmp / "repro.py"
-    try:
-        if fixed.is_file():
-            fixed.unlink()
-    except OSError:
-        pass
-    if since_ts is not None:
-        for p in tmp.glob("*repro*.py"):
-            try:
-                if p.is_file() and p.stat().st_mtime >= since_ts - 1.0:
-                    p.unlink()
-            except OSError:
-                pass
+def _cleanup_tmp_repros(since_ts: float | None = None, *, scratch_dir: Path | None = None) -> None:
+    """Clean up repro scripts strictly inside the sandbox-owned private scratch_dir (never global /tmp)."""
+    if scratch_dir is None or not scratch_dir.is_dir():
+        return
+    for p in scratch_dir.glob("*repro*.py"):
+        try:
+            if p.is_file():
+                p.unlink()
+        except OSError:
+            pass
 
 
-def _capture_repro_scripts(sb_root: Path, since_ts: float) -> list[dict[str, str]]:
-    """Capture candidate-authored reproduction scripts from `/tmp/` and untracked sandbox files."""
+def _capture_repro_scripts(
+    sb_root: Path,
+    since_ts: float,
+    *,
+    scratch_dir: Path | None = None,
+) -> list[dict[str, str]]:
+    """Capture candidate-authored reproduction scripts from private scratch_dir and untracked sandbox files."""
     found: list[dict[str, str]] = []
     seen_hashes: set[str] = set()
 
@@ -424,16 +556,14 @@ def _capture_repro_scripts(sb_root: Path, since_ts: float) -> list[dict[str, str
         except OSError:
             pass
 
-    # 1. Primary `/tmp/repro.py` and recent `/tmp/*repro*.py`
-    p_main = Path("/tmp/repro.py")
-    if p_main.is_file() and p_main.stat().st_mtime >= since_ts - 1.0:
-        _add("/tmp/repro.py", p_main)
-    for p in sorted(Path("/tmp").glob("*repro*.py")):
-        try:
-            if p.is_file() and p.stat().st_mtime >= since_ts - 1.0:
-                _add(str(p), p)
-        except OSError:
-            pass
+    # 1. Sandbox-private scratch dir (NEVER scan global /tmp)
+    if scratch_dir is not None and scratch_dir.is_dir():
+        for p in sorted(scratch_dir.glob("*repro*.py")):
+            try:
+                if p.is_file() and (since_ts <= 0.0 or p.stat().st_mtime >= since_ts - 1.0):
+                    _add(f"scratch:{p.name}", p)
+            except OSError:
+                pass
 
     # 2. Untracked python scripts in sandbox root (e.g., repro.py / test_repro.py)
     try:

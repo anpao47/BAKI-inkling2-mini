@@ -3,8 +3,8 @@
 - **Date:** `2026-12-11`
 - **Runtime:** Promoted V19 (`v19_rdna4_wmma_qkv_gfx1201`, commit `33f665bac`, `daily96k`: `96K` ctx, `Q8_0/Q4_0` KV, adaptive DSpark `D4 -> D5 @ 32768`, `--reasoning-budget 4096`) on BAKI RX 9070 (`gfx1201`)
 - **Benchmark:** SWE-bench Verified Stratified `n = 100` (`m50` + disjoint `holdout50`; `100%` gold-verified, strictly zero-leakage — `m50` and `holdout50` manifests untouched)
-- **Script:** [run_track6_swebench80_plan2_v2.py](file:///home/asens/.gemini/antigravity/scratch/BAKI-inkling2-mini-repo/scripts/run_track6_swebench80_plan2_v2.py)
-- **Sanitized Summary JSON:** [v19_track4_swebench80_summary.json](file:///home/asens/.gemini/antigravity/scratch/BAKI-inkling2-mini-repo/v19_release/v19_track4_swebench80_summary.json)
+- **Script:** [run_track6_swebench80_plan2_v2.py](../scripts/run_track6_swebench80_plan2_v2.py)
+- **Sanitized Summary JSON:** [v19_track4_swebench80_summary.json](../v19_release/v19_track4_swebench80_summary.json)
 
 ---
 

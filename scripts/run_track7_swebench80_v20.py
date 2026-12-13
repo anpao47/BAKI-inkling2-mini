@@ -76,15 +76,9 @@ def _wilson_dict(k: int, n: int) -> dict[str, Any]:
     }
 
 
-def _cleanup_all_v20_tmp_repros(since_ts: float | None = None) -> None:
-    t6._cleanup_all_tmp_repros(since_ts=since_ts)
-    for fname in ("/tmp/diff_repro.py", "/tmp/plan_repro.py", "/tmp/repro.py"):
-        p = Path(fname)
-        try:
-            if p.is_file():
-                p.unlink()
-        except OSError:
-            pass
+def _cleanup_all_v20_tmp_repros(since_ts: float | None = None, *, scratch_dir: Path | None = None) -> None:
+    """Clean up repro files strictly inside private scratch_dir (never unlink global /tmp paths)."""
+    t6._cleanup_all_tmp_repros(since_ts=since_ts, scratch_dir=scratch_dir)
 
 
 def _read_tmp_script(path_str: str) -> str:
@@ -1045,11 +1039,12 @@ def select_best_candidate_zero_leakage_v3(
             if len(tied_distinct) >= 2:
                 break
 
-    if len(tied_distinct) < 2 or not enable_synth:
+    if len(tied_distinct) < 2:
         base_dec["diff_synth_triggered"] = False
         base_dec["diff_synth_valid"] = False
         base_dec["diff_synth_changed_winner"] = False
         base_dec["diff_synth_energy_j"] = 0.0
+        base_dec["diff_synth_cache_miss"] = False
         return base_dec
 
     # Locate the two distinct candidate patches
@@ -1061,13 +1056,16 @@ def select_best_candidate_zero_leakage_v3(
     sha1, sha2 = sorted([tied_distinct[0]["patch_sha"], tied_distinct[1]["patch_sha"]])
     pair_key = f"{task['instance_id']}__{sha1}__{sha2}"
 
+    # Read cache BEFORE checking enable_synth so offline replay reproduces cached winners & energy
     ds_rec = diff_cache.get(pair_key)
     if ds_rec is None:
-        if guard is None:
+        if (not enable_synth) or (guard is None):
             base_dec["diff_synth_triggered"] = False
             base_dec["diff_synth_valid"] = False
             base_dec["diff_synth_changed_winner"] = False
             base_dec["diff_synth_energy_j"] = 0.0
+            base_dec["diff_synth_cache_miss"] = True
+            base_dec["incomplete_replay"] = True
             return base_dec
         ds_rec = synthesize_differential_repro(
             task,
@@ -1087,6 +1085,7 @@ def select_best_candidate_zero_leakage_v3(
         base_dec["diff_synth_valid"] = False
         base_dec["diff_synth_changed_winner"] = False
         base_dec["diff_synth_energy_j"] = float(ds_rec.get("energy_j") or 0.0)
+        base_dec["diff_synth_cache_miss"] = False
         return base_dec
 
     extra_repros = [{"sha": ds_rec["sha"], "owner_arm": "__diff_synth__", "content": ds_rec["content"]}]
@@ -1095,6 +1094,7 @@ def select_best_candidate_zero_leakage_v3(
     v3_dec["diff_synth_valid"] = True
     v3_dec["diff_synth_changed_winner"] = (v3_dec["selected_patch_sha"] != base_dec["selected_patch_sha"])
     v3_dec["diff_synth_energy_j"] = float(ds_rec.get("energy_j") or 0.0)
+    v3_dec["diff_synth_cache_miss"] = False
     v3_dec["v2_selected_arm"] = base_dec["selected_arm"]
     return v3_dec
 

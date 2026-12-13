@@ -29,6 +29,7 @@ import json
 import math
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -171,8 +172,24 @@ def detect_runtime_info() -> dict[str, Any]:
 class SyncGpuGuard:
     """BakiGpuGuard thermal/VRAM monitor (card1: pause >=89C junction / >=92C mem, abort >=98C)."""
 
-    def __init__(self, card_index: int = 1, junction_pause_c: float = 89.0, junction_abort_c: float = 98.0, mem_pause_c: float = 92.0):
-        self.dev = f"/sys/class/drm/card{card_index}/device"
+    def __init__(
+        self,
+        card_index: int = 1,
+        junction_pause_c: float = 89.0,
+        junction_abort_c: float = 98.0,
+        mem_pause_c: float = 92.0,
+        *,
+        dev_path: str | None = None,
+        expected_pci_slot: str | None = None,
+        min_vram_free_mib: float | None = None,
+        poll_interval_s: float = 3.0,
+        max_cooldown_s: float = 300.0,
+    ):
+        self.dev = dev_path if dev_path is not None else f"/sys/class/drm/card{card_index}/device"
+        self.expected_pci_slot = expected_pci_slot
+        self.min_vram_free_mib_gate = min_vram_free_mib
+        self.poll_interval_s = max(0.001, float(poll_interval_s))
+        self.max_cooldown_s = max(0.01, float(max_cooldown_s))
         self.junction_pause_c = junction_pause_c
         self.junction_abort_c = junction_abort_c
         self.mem_pause_c = mem_pause_c
@@ -188,6 +205,25 @@ class SyncGpuGuard:
             return int(Path(p).read_text().strip())
         except OSError:
             return None
+
+    def verify_device_identity(self) -> str | None:
+        if not self.expected_pci_slot:
+            return None
+        uevent_p = Path(self.dev) / "uevent"
+        try:
+            txt = uevent_p.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            raise RuntimeError(f"GPU IDENTITY CHECK FAILED: cannot read {uevent_p}: {exc}") from exc
+        pci_slot = None
+        for ln in txt.splitlines():
+            if ln.startswith("PCI_SLOT_NAME="):
+                pci_slot = ln.split("=", 1)[1].strip()
+                break
+        if pci_slot != self.expected_pci_slot:
+            raise RuntimeError(
+                f"GPU IDENTITY MISMATCH: expected PCI {self.expected_pci_slot!r}, got {pci_slot!r} at {self.dev}"
+            )
+        return pci_slot
 
     def snap(self) -> dict[str, Any]:
         used = self._ri(f"{self.dev}/mem_info_vram_used")
@@ -226,24 +262,38 @@ class SyncGpuGuard:
             "power_w": pw,
         }
 
+    def _validate_telemetry(self, s: dict[str, Any], *, context: str = "preflight") -> None:
+        missing = [k for k in ("junction_c", "mem_c", "vram_free_mib") if s.get(k) is None]
+        if missing:
+            raise RuntimeError(f"GPU TELEMETRY MISSING ({context}): missing {', '.join(missing)} on {self.dev}")
+        if s["junction_c"] >= self.junction_abort_c:
+            raise RuntimeError(f"GPU THERMAL ABORT ({context}): junction={s['junction_c']}C >= {self.junction_abort_c}C")
+        if self.min_vram_free_mib_gate is not None and s["vram_free_mib"] < self.min_vram_free_mib_gate:
+            raise RuntimeError(
+                f"GPU VRAM RESERVE VIOLATION ({context}): free={s['vram_free_mib']} MiB < {self.min_vram_free_mib_gate} MiB"
+            )
+
     def wait_if_hot(self) -> dict[str, Any]:
+        self.verify_device_identity()
         s = self.snap()
-        if s["junction_c"] is not None and s["junction_c"] >= self.junction_abort_c:
-            raise RuntimeError(f"GPU THERMAL ABORT: junction={s['junction_c']}C >= {self.junction_abort_c}C")
-        if (s["junction_c"] is not None and s["junction_c"] >= self.junction_pause_c) or (
-            s["mem_c"] is not None and s["mem_c"] >= self.mem_pause_c
-        ):
+        self._validate_telemetry(s, context="preflight")
+        if s["junction_c"] >= self.junction_pause_c or s["mem_c"] >= self.mem_pause_c:
             self.thermal_pauses += 1
             t0 = time.monotonic()
             while True:
-                time.sleep(3.0)
+                time.sleep(self.poll_interval_s)
                 s = self.snap()
-                if s["junction_c"] is not None and s["junction_c"] >= self.junction_abort_c:
-                    raise RuntimeError(f"GPU THERMAL ABORT: junction={s['junction_c']}C")
-                j_ok = s["junction_c"] is None or s["junction_c"] <= (self.junction_pause_c - 6.0)
-                m_ok = s["mem_c"] is None or s["mem_c"] <= (self.mem_pause_c - 6.0)
+                # Missing sensors during cooldown MUST fail closed, never signal recovery
+                self._validate_telemetry(s, context="cooldown")
+                j_ok = s["junction_c"] <= (self.junction_pause_c - 6.0)
+                m_ok = s["mem_c"] <= (self.mem_pause_c - 6.0)
                 if j_ok and m_ok:
                     break
+                if (time.monotonic() - t0) >= self.max_cooldown_s:
+                    raise RuntimeError(
+                        f"GPU COOLDOWN TIMEOUT after {self.max_cooldown_s:.1f}s "
+                        f"(junction={s['junction_c']}C, mem={s['mem_c']}C)"
+                    )
             self.thermal_pause_total_s += time.monotonic() - t0
         return s
 
@@ -283,10 +333,18 @@ class IsolatedRepoSandbox:
         sb_parent = Path("/tmp/baki_swebench_sandboxes")
         sb_parent.mkdir(parents=True, exist_ok=True)
         self.root = Path(tempfile.mkdtemp(prefix=f"{instance_id}_", dir=str(sb_parent)))
+        self.scratch_dir = Path(tempfile.mkdtemp(prefix=f"{instance_id}_scratch_", dir=str(sb_parent)))
         prep.export_clean_sandbox(repo_key, base_commit, self.root)
 
     def cleanup(self) -> None:
-        shutil.rmtree(self.root, ignore_errors=True)
+        for path in (self.root, self.scratch_dir):
+            if not path.exists():
+                continue
+            try:
+                shutil.rmtree(path)
+            except OSError:
+                subprocess.run(["chmod", "-R", "u+w", str(path)], capture_output=True)
+                shutil.rmtree(path, ignore_errors=True)
 
     def _safe_path(self, rel: str) -> Path:
         rel = rel.lstrip("/") if rel.startswith("/") and not rel.startswith(str(self.root)) else rel
@@ -409,7 +467,7 @@ class IsolatedRepoSandbox:
         p.write_text(txt.replace(old_str, new_str, 1), encoding="utf-8")
         return f"OK: edited {path}"
 
-    def run_shell(self, command: str) -> str:
+    def run_shell(self, command: str, timeout_s: int = 45) -> str:
         for bad in self.BLOCKED_PATTERNS:
             if bad in command:
                 return f"ERROR: command blocked by sandbox policy ({bad!r})"
@@ -418,26 +476,38 @@ class IsolatedRepoSandbox:
         env = {
             "PATH": f"{vbin}:/usr/bin:/bin",
             "PYTHONPATH": f"{src_root}:{self.root}",
-            "HOME": str(self.root),
-            "TMPDIR": str(self.root),
+            "HOME": str(self.scratch_dir),
+            "TMPDIR": str(self.scratch_dir),
+            "TEMP": str(self.scratch_dir),
+            "TMP": str(self.scratch_dir),
             "PYTHONDONTWRITEBYTECODE": "1",
             "LANG": "C.UTF-8",
         }
+        proc = subprocess.Popen(
+            ["bash", "-lc", command],
+            cwd=str(self.root),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
         try:
-            proc = subprocess.run(
-                ["bash", "-lc", command],
-                cwd=str(self.root),
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=45,
-            )
-            out = (proc.stdout + "\n" + proc.stderr).strip()
+            stdout, stderr = proc.communicate(timeout=timeout_s)
+            out = (stdout + "\n" + stderr).strip()
             if len(out) > 4000:
                 out = out[:1800] + "\n...[middle truncated]...\n" + out[-1800:]
             return f"EXIT_CODE={proc.returncode}\n{out}"
         except subprocess.TimeoutExpired:
-            return "ERROR: shell command timed out after 45s"
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            try:
+                proc.communicate(timeout=5)
+            except Exception:
+                pass
+            return f"ERROR: shell command timed out after {timeout_s}s"
 
     def dispatch(self, name: str, args: dict[str, Any]) -> str:
         if name == "list_dir":
@@ -452,17 +522,83 @@ class IsolatedRepoSandbox:
             return self.run_shell(str(args.get("command", "")))
         return f"ERROR: unknown tool {name}"
 
+    @staticmethod
+    def _is_scratch_untracked_file(rel: str) -> bool:
+        norm = rel.replace("\\", "/").lstrip("./")
+        parts = norm.split("/")
+        fname = parts[-1] if parts else ""
+        if any(p in ("__pycache__", ".pytest_cache", ".mypy_cache", ".git") for p in parts):
+            return True
+        if fname.endswith((".pyc", ".pyo")):
+            return True
+        if "/" not in norm and (
+            "repro" in fname.lower()
+            or fname.startswith(("_baki_tmp_", "check_", "verify_"))
+        ):
+            return True
+        return False
+
+    def _build_disposable_index(self) -> tuple[Path, dict[str, str]]:
+        """Build a disposable git index containing staged, unstaged, and allowed new source files."""
+        idx_path = self.scratch_dir / ".baki_patch_index"
+        if idx_path.exists():
+            idx_path.unlink()
+        env = os.environ.copy()
+        env["GIT_INDEX_FILE"] = str(idx_path)
+        subprocess.run(["git", "read-tree", "HEAD"], cwd=str(self.root), env=env, check=True, capture_output=True, timeout=15)
+        # Update all tracked modifications (staged or unstaged) against working tree
+        subprocess.run(["git", "add", "-u"], cwd=str(self.root), env=env, check=True, capture_output=True, timeout=15)
+        # Include newly created non-scratch files (so new source files are captured in full diffs)
+        ls_p = subprocess.run(
+            ["git", "ls-files", "--others", "--exclude-standard"],
+            cwd=str(self.root),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        new_files = [
+            ln.strip()
+            for ln in ls_p.stdout.splitlines()
+            if ln.strip() and not self._is_scratch_untracked_file(ln.strip())
+        ]
+        if new_files:
+            subprocess.run(["git", "add", "--", *new_files], cwd=str(self.root), env=env, check=True, capture_output=True, timeout=15)
+        return idx_path, env
+
     def modified_tracked_files(self) -> list[str]:
-        p = subprocess.run(["git", "diff", "--name-only"], cwd=str(self.root), capture_output=True, text=True, timeout=15)
-        return [ln.strip() for ln in p.stdout.splitlines() if ln.strip()]
+        idx_path, env = self._build_disposable_index()
+        try:
+            p = subprocess.run(
+                ["git", "diff", "--cached", "--name-only", "HEAD"],
+                cwd=str(self.root),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            return [ln.strip() for ln in p.stdout.splitlines() if ln.strip()]
+        finally:
+            if idx_path.exists():
+                idx_path.unlink()
 
     def has_any_working_diff(self) -> bool:
-        p = subprocess.run(["git", "status", "--porcelain"], cwd=str(self.root), capture_output=True, text=True, timeout=15)
-        return bool(p.stdout.strip())
+        return bool(self.modified_tracked_files())
 
     def extract_patch(self) -> str:
-        p = subprocess.run(["git", "diff"], cwd=str(self.root), capture_output=True, text=True, timeout=30)
-        return p.stdout
+        idx_path, env = self._build_disposable_index()
+        try:
+            p = subprocess.run(
+                ["git", "diff", "--cached", "HEAD"],
+                cwd=str(self.root),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            return p.stdout
+        finally:
+            if idx_path.exists():
+                idx_path.unlink()
 
 
 def post_via_hermes_middleware(

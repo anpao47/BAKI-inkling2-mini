@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
+from urllib.parse import urlparse
 
 DEFAULT_BUDGET_MESSAGE = (
     "\nOkay, I have thought enough. Let me give my final answer clearly now."
@@ -66,8 +67,20 @@ DIRECT_EDIT_TOOL_NAMES = frozenset(
         "insert_lines",
     }
 )
-_EDIT_VERBS = frozenset({"edit", "write", "replace", "create", "modify", "insert", "update"})
+_EDIT_VERBS = frozenset({"edit", "write", "replace", "create", "modify", "insert", "update", "apply"})
+_READONLY_TOOL_VERBS = frozenset({"read", "view", "show", "get", "inspect", "list", "search", "review", "compare", "check"})
 _CODE_FILE_NOUNS = frozenset({"file", "files", "code", "source", "line", "lines", "content", "editor", "str"})
+
+APPROVED_INKLING_HOSTS = frozenset({"127.0.0.1", "localhost"})
+APPROVED_INKLING_PORTS = frozenset({8091, 18180, 9119})
+APPROVED_INKLING_MODELS = frozenset(
+    {
+        "inkling-2-mini",
+        "inkling-2-mini-gsq-rco-iq3_s",
+        "inkling-2-mini-ud-q3_k_xl",
+        "local-inkling2",
+    }
+)
 
 # Shell / terminal execution tools
 SHELL_TOOL_NAMES = frozenset(
@@ -258,7 +271,9 @@ def _is_edit_tool_name(name: str) -> bool:
     if norm in DIRECT_EDIT_TOOL_NAMES:
         return True
     toks = _tool_tokens(norm)
-    if "patch" in toks or "diff" in toks:
+    if toks & _READONLY_TOOL_VERBS:
+        return False
+    if ("patch" in toks or "diff" in toks) and bool(toks & _EDIT_VERBS):
         return True
     return bool((toks & _EDIT_VERBS) and (toks & _CODE_FILE_NOUNS))
 
@@ -354,20 +369,37 @@ def _resolve_coding_nudge_mode(settings: dict[str, Any]) -> str:
     return "auto"
 
 
-def _is_inkling_route(model: str, base_url: str) -> bool:
+def _is_inkling_route(model: str, base_url: str, *, settings: dict[str, Any] | None = None) -> bool:
     m = (model or "").strip().lower()
-    if "inkling" in m:
+    if not m:
+        return False
+    cfg_models = (settings or {}).get("approved_models")
+    allowed_models = (
+        frozenset(str(x).strip().lower() for x in cfg_models if str(x).strip())
+        if isinstance(cfg_models, (list, tuple, set, frozenset)) and cfg_models
+        else APPROVED_INKLING_MODELS
+    )
+    if m not in allowed_models:
+        return False
+
+    u = (base_url or "").strip()
+    if not u:
         return True
-    u = (base_url or "").strip().lower()
-    # Match local BAKI Inkling ports only when model alias is generic
-    if (
-        "127.0.0.1:8091" in u
-        or "localhost:8091" in u
-        or "127.0.0.1:18180" in u
-        or "localhost:18180" in u
-    ):
-        return "bonsai" not in m
-    return False
+
+    parsed = urlparse(u if "://" in u else f"http://{u}")
+    host = (parsed.hostname or "").strip().lower()
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+
+    cfg_ports = (settings or {}).get("approved_ports")
+    allowed_ports = (
+        frozenset(int(x) for x in cfg_ports)
+        if isinstance(cfg_ports, (list, tuple, set, frozenset)) and cfg_ports
+        else APPROVED_INKLING_PORTS
+    )
+    return host in APPROVED_INKLING_HOSTS and port in allowed_ports
 
 
 def _extract_effort(request: dict[str, Any]) -> str:
@@ -539,7 +571,7 @@ def apply_inkling_budget_policy(
     if api_mode and api_mode != "chat_completions":
         return None
     eff_model = str(model or request.get("model") or "")
-    if not _is_inkling_route(eff_model, str(base_url or "")):
+    if not _is_inkling_route(eff_model, str(base_url or ""), settings=settings):
         return None
 
     effort = _extract_effort(request)

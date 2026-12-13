@@ -21,6 +21,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import statistics
 import subprocess
@@ -46,7 +47,68 @@ MANIFEST_PATH = STAGE_DIR / "swebench_verified_multirepo_manifest.json"
 SANDBOX_PARENT = Path("/tmp/baki_swebench_sandboxes")
 
 
-def _export_custom(mirror_path: Path, repo_key: str, base_commit: str, dest: Path) -> None:
+def resolve_pytest_version(task: dict[str, Any] | str | None) -> tuple[str, tuple[int, ...]]:
+    """Resolve pytest version string and tuple from task metadata rather than hardcoding 7.2.0."""
+    raw = task.get("version") if isinstance(task, dict) else task
+    s = str(raw or "").strip()
+    nums = [int(x) for x in re.findall(r"\d+", s)[:3]]
+    if not nums:
+        raise ValueError(f"Cannot resolve pytest version from task metadata: {raw!r}")
+    while len(nums) < 3:
+        nums.append(0)
+    vtup = tuple(nums)
+    vstr = ".".join(str(x) for x in vtup)
+    return vstr, vtup
+
+
+def evaluate_pytest_outcomes(
+    res_map: dict[str, str],
+    f2p: list[str],
+    p2p: list[str],
+    *,
+    rc: int,
+    allowed_p2p_skips: set[str] | None = None,
+) -> dict[str, Any]:
+    """Grade pytest outcomes strictly: skipped PASS_TO_PASS tests do NOT count as verified passes."""
+    allowed_skips = allowed_p2p_skips or set()
+    f2p_pass = sum(1 for t in f2p if res_map.get(t) == "PASS")
+    f2p_skip = sum(1 for t in f2p if res_map.get(t) == "SKIP")
+    p2p_pass = sum(1 for t in p2p if res_map.get(t) == "PASS")
+    p2p_skipped = sum(1 for t in p2p if res_map.get(t) == "SKIP")
+    p2p_allowed_skip = sum(1 for t in p2p if res_map.get(t) == "SKIP" and t in allowed_skips)
+    p2p_missing = sum(1 for t in p2p if t not in res_map)
+    p2p_failed = sum(1 for t in p2p if res_map.get(t) == "FAIL")
+
+    # rc in (0, 1) are normal test execution outcomes; >=2 indicates usage/internal/collection/interrupt error
+    rc_exec_ok = rc in (0, 1)
+    all_f2p_pass = len(f2p) > 0 and f2p_pass == len(f2p)
+    all_p2p_pass = (p2p_pass + p2p_allowed_skip) == len(p2p)
+    resolved = rc_exec_ok and all_f2p_pass and all_p2p_pass
+    return {
+        "ok": rc_exec_ok,
+        "rc": rc,
+        "f2p_pass": f2p_pass,
+        "f2p_skipped": f2p_skip,
+        "f2p_total": len(f2p),
+        "p2p_pass": p2p_pass,
+        "p2p_skipped": p2p_skipped,
+        "p2p_failed": p2p_failed,
+        "p2p_missing": p2p_missing,
+        "p2p_total": len(p2p),
+        "all_f2p_pass": all_f2p_pass,
+        "all_p2p_pass": all_p2p_pass,
+        "resolved": resolved,
+    }
+
+
+def _export_custom(
+    mirror_path: Path,
+    repo_key: str,
+    base_commit: str,
+    dest: Path,
+    *,
+    task_version: str | None = None,
+) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     p_arc = subprocess.Popen(["git", "--git-dir", str(mirror_path), "archive", base_commit], stdout=subprocess.PIPE)
     p_tar = subprocess.Popen(["tar", "-x", "-C", str(dest)], stdin=p_arc.stdout, stderr=subprocess.PIPE)
@@ -59,7 +121,10 @@ def _export_custom(mirror_path: Path, repo_key: str, base_commit: str, dest: Pat
     if repo_key == "pytest":
         vfile = dest / "src" / "_pytest" / "_version.py"
         if vfile.parent.is_dir() and not vfile.exists():
-            vfile.write_text('version = "7.2.0"\nversion_tuple = (7, 2, 0)\n', encoding="utf-8")
+            if not task_version:
+                raise RuntimeError("pytest export requires task_version metadata to generate _version.py")
+            vstr, vtup = resolve_pytest_version(task_version)
+            vfile.write_text(f'version = "{vstr}"\nversion_tuple = {vtup!r}\n', encoding="utf-8")
     subprocess.run(["git", "init", "-q"], cwd=str(dest), check=True)
     subprocess.run(["git", "config", "user.email", "eval@baki.local"], cwd=str(dest), check=True)
     subprocess.run(["git", "config", "user.name", "BAKI Eval"], cwd=str(dest), check=True)
@@ -97,20 +162,11 @@ def _run_pytest_venv(
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": "timeout", "f2p_pass": 0, "f2p_total": len(f2p), "p2p_pass": 0, "p2p_total": len(p2p), "resolved": False}
     res_map = t2.prep.parse_pytest_results(out)
-    f2p_pass = sum(1 for t in f2p if res_map.get(t) == "PASS")
-    p2p_pass = sum(1 for t in p2p if res_map.get(t) in ("PASS", "SKIP"))
-    return {
-        "ok": True,
-        "rc": proc.returncode,
-        "f2p_pass": f2p_pass,
-        "f2p_total": len(f2p),
-        "p2p_pass": p2p_pass,
-        "p2p_total": len(p2p),
-        "all_f2p_pass": len(f2p) > 0 and f2p_pass == len(f2p),
-        "all_p2p_pass": p2p_pass == len(p2p),
-        "resolved": len(f2p) > 0 and f2p_pass == len(f2p) and p2p_pass == len(p2p),
-        "tail": out[-500:],
-    }
+    graded = evaluate_pytest_outcomes(res_map, f2p, p2p, rc=proc.returncode)
+    graded["tail"] = out[-500:]
+    if not graded["ok"]:
+        graded["error"] = f"pytest_rc_{proc.returncode}"
+    return graded
 
 
 @contextmanager
@@ -135,7 +191,7 @@ def _bind_task_env(task: dict[str, Any]) -> Iterator[None]:
 
         def _patched_export(rk: str, bc: str, dest: Path) -> None:
             if rk == repo_key:
-                _export_custom(mirror_path, rk, bc, dest)
+                _export_custom(mirror_path, rk, bc, dest, task_version=task.get("version"))
             else:
                 orig_export(rk, bc, dest)
 
@@ -145,7 +201,7 @@ def _bind_task_env(task: dict[str, Any]) -> Iterator[None]:
             SANDBOX_PARENT.mkdir(parents=True, exist_ok=True)
             td = Path(tempfile.mkdtemp(prefix=f"grade_mr_{tk['instance_id']}_", dir=str(SANDBOX_PARENT)))
             try:
-                _export_custom(Path(tk["mirror_path"]), tk["repo_key"], tk["base_commit"], td)
+                _export_custom(Path(tk["mirror_path"]), tk["repo_key"], tk["base_commit"], td, task_version=tk.get("version"))
                 ok_m, msg_m = t2.prep.apply_patch_str(td, model_patch)
                 if not ok_m:
                     return {"resolved": False, "reason": f"model_patch_apply_failed:{msg_m[:80]}", "f2p_pass": 0, "f2p_total": len(tk["FAIL_TO_PASS"]), "p2p_pass": 0, "p2p_total": len(tk["PASS_TO_PASS"])}

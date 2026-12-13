@@ -76,14 +76,8 @@ STAGE1_SYSTEM_PROMPT = (
 )
 
 
-def _cleanup_all_tmp_repros(since_ts: float | None = None) -> None:
-    t5._cleanup_tmp_repros(since_ts=since_ts)
-    p = Path("/tmp/plan_repro.py")
-    try:
-        if p.is_file():
-            p.unlink()
-    except OSError:
-        pass
+def _cleanup_all_tmp_repros(since_ts: float | None = None, *, scratch_dir: Path | None = None) -> None:
+    t5._cleanup_tmp_repros(since_ts=since_ts, scratch_dir=scratch_dir)
 
 
 def _is_valid_base_failing_repro(root: Path, repo_key: str, script_content: str, timeout_s: int = 20) -> tuple[bool, int | None, str]:

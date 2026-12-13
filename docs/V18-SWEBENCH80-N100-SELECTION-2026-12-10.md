@@ -3,8 +3,8 @@
 - **Date:** `2026-12-10` / `2026-12-11`
 - **Promoted Runtime:** V18 (`cand20_v18_dispatch_wave2_gfx1201`, commit `a92aedbf5fba5277a9a6131d750c92812eef5142`, Build `233`, `daily96k`: `96K/b2048/ub1024`, `K=q8_0/V=q4_0`, adaptive `D4 -> D5 @ 32768`, `--reasoning-budget 4096`)
 - **Dataset:** Stratified `SWE-bench Verified` `n = 100` (`m50` + disjoint `holdout50`, 100% gold-verified, zero leakage)
-- **Script:** [run_track5_swebench80_n100.py](file:///home/asens/.gemini/antigravity/scratch/BAKI-inkling2-mini-repo/scripts/run_track5_swebench80_n100.py)
-- **Sanitized Summary JSON:** [v18_track4_swebench80_summary.json](file:///home/asens/.gemini/antigravity/scratch/BAKI-inkling2-mini-repo/v18_release/v18_track4_swebench80_summary.json)
+- **Script:** [run_track5_swebench80_n100.py](../scripts/run_track5_swebench80_n100.py)
+- **Sanitized Summary JSON:** [v18_track4_swebench80_summary.json](../v18_release/v18_track4_swebench80_summary.json)
 
 ---
 

@@ -4,8 +4,8 @@
 - **Runtime:** Promoted V20 (`v20_wave4_fusions_gfx1201`, commit `710d26606`, Build `242`, `daily96k`: `96K` ctx, `Q8_0/Q4_0` KV, adaptive DSpark `D4 -> D5 @ 32768`, `--reasoning-budget 4096`) on BAKI RX 9070 (`gfx1201`, `16,304 MiB`)
 - **Benchmark:** Brand-new **strictly disjoint** CPU-only gold-verified SWE-bench Verified cross-repo split (`n = 23`: `16` `pytest-dev/pytest`, `4` `pylint-dev/pylint`, `3` `psf/requests`; `0` overlap with `m50` or `holdout50`, `100%` gold-verified in isolated venvs — `m50`, `holdout50`, and cached `v13` venvs untouched)
 - **`pallets/flask` Availability Note:** `pallets/flask` contains **only 1 instance total** in SWE-bench Verified (`pallets__flask-5014`), which is already in `m50` (and resolved on Pass 1). Accordingly, `0` disjoint `pallets/flask` rows exist in SWE-bench Verified.
-- **Script:** [run_track8_multirepo_v20.py](file:///home/asens/.gemini/antigravity/scratch/BAKI-inkling2-mini-repo/scripts/run_track8_multirepo_v20.py)
-- **Sanitized Summary JSON:** [v20_track4_multirepo_summary.json](file:///home/asens/.gemini/antigravity/scratch/BAKI-inkling2-mini-repo/v20_release/v20_track4_multirepo_summary.json)
+- **Script:** [run_track8_multirepo_v20.py](../scripts/run_track8_multirepo_v20.py)
+- **Sanitized Summary JSON:** [v20_track4_multirepo_summary.json](../v20_release/v20_track4_multirepo_summary.json)
 
 ---
 

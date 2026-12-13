@@ -4,8 +4,8 @@
 - **Runtime:** Promoted V20 (`v20_wave4_fusions_gfx1201`, commit `710d26606`, Build `242`, `daily96k`: `96K` ctx, `Q8_0/Q4_0` KV, adaptive DSpark `D4 -> D5 @ 32768`, `--reasoning-budget 4096`) on BAKI RX 9070 (`gfx1201`, `16,304 MiB`)
 - **Higher-Precision Quant Audited (Track 3A):** `unsloth/Inkling-2-Mini-GGUF` `Inkling-2-Mini-UD-Q3_K_XL.gguf` (`12.696 GiB`, `+2.06 GiB` over `IQ3_S`, `64K` ctx, `ub512`, `Q8_0/Q4_0` KV, no DSpark)
 - **Benchmark:** SWE-bench Verified Stratified `n = 100` (`m50` + disjoint `holdout50`; `100%` gold-verified, strictly zero-leakage — `m50` and `holdout50` manifests untouched)
-- **Script:** [run_track7_swebench80_v20.py](file:///home/asens/.gemini/antigravity/scratch/BAKI-inkling2-mini-repo/scripts/run_track7_swebench80_v20.py)
-- **Sanitized Summary JSON:** [v20_track3_swebench80_summary.json](file:///home/asens/.gemini/antigravity/scratch/BAKI-inkling2-mini-repo/v20_release/v20_track3_swebench80_summary.json)
+- **Script:** [run_track7_swebench80_v20.py](../scripts/run_track7_swebench80_v20.py)
+- **Sanitized Summary JSON:** [v20_track3_swebench80_summary.json](../v20_release/v20_track3_swebench80_summary.json)
 
 ---
 
@@ -63,8 +63,8 @@
 | V19 `S1-v2 + plan2_A` / `plan2_B` (standalone) | `69` / `68` | `69%` / `68%` | `[59.37, 77.22]` | `34/50` | `35` / `34` | — | `49.6` | — | — |
 | **V19 `S5-select v2` (`V18 B,C,D + V19 plan2_A,B`) — Record** | **`75/100`** | **`75.0%`** | **`[65.70, 82.45]`** | **`37/50`** | **`38/50`** | **`73.33%`** | `118.15` | — | `1.0000` |
 | **V20 `S5-select v3` (`V18 B,C,D + V19 plan2_A,B`)** | **`75/100`** | **`75.0%`** | **`[65.70, 82.45]`** | **`37/50`** | **`38/50`** | **`73.33%`** | `119.38` | `1.0000` | `1.0000` |
-| V20 `S1-v2 + plan2v2_A` (`seed=900`, standalone) | **`71/100`** | **`71.0%`** | `[61.46, 78.99]` | `35/50` | `36/50` | — | `48.35` | — | — |
-| V20 `S1-v2 + plan2v2_B` (`seed=1050`, standalone) | `69/100` | `69.0%` | `[59.37, 77.22]` | `35/50` | `34/50` | — | `52.00` | — | — |
+| V20 `S1-v2 + plan2v2_A` (`seed=900`, standalone) | **`71/100`** | **`71.0%`** | `[61.46, 78.99]` | `35/50` | `36/50` | — | `49.57` | — | — |
+| V20 `S1-v2 + plan2v2_B` (`seed=1050`, standalone) | `69/100` | `69.0%` | `[59.37, 77.22]` | `35/50` | `34/50` | — | `51.84` | — | — |
 | **V20 `S5-select v2` (`{plan2v2_A, plan2v2_B}`)** | **`73/100`** | **`73.0%`** | `[63.57, 80.73]` | `36/50` | `37/50` | **`90.00%`** | `72.84` | `0.6875` | `1.0000` |
 | **V20 `S5-select v3` (`{plan2v2_A, plan2v2_B}`)** | **`73/100`** | **`73.0%`** | `[63.57, 80.73]` | `36/50` | `37/50` | **`90.00%`** | **`74.20`** | `0.6875` | `1.0000` |
 | V20 `S5-select v2` (Full 8-arm pool, incl. `udq3kxl_A`) | `73/100` | `73.0%` | `[63.57, 80.73]` | `36/50` | `37/50` | `56.25%` | `191.79` | `0.5000` | `1.0000` |

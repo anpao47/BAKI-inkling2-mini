@@ -26,6 +26,7 @@ import http.client
 import json
 import math
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -613,14 +614,18 @@ def run_v10_arm(
     return res
 
 
+_DEPTH_KEY_RE = re.compile(r"^(d\d+k)_(.+)$")
+
+
 def extract_metric(arm: Dict[str, Any], key: str) -> Optional[float]:
-    if key.startswith("d") and "_" in key:
-        tag, sub = key.split("_", 1)
-        return (arm.get("fixed_depth_matrix") or {}).get(tag, {}).get(sub)
-    if key.startswith("warm_"):
-        return (arm.get("warm_agent_16k") or {}).get(key[len("warm_"):])
     if key.startswith("div_"):
         return (arm.get("diverse_fixed_decode") or {}).get(key[len("div_"):])
+    if key.startswith("warm_"):
+        return (arm.get("warm_agent_16k") or {}).get(key[len("warm_"):])
+    m = _DEPTH_KEY_RE.match(key)
+    if m:
+        tag, sub = m.group(1), m.group(2)
+        return (arm.get("fixed_depth_matrix") or {}).get(tag, {}).get(sub)
     if key == "min_free_vram_mib":
         return (arm.get("memory") or {}).get("min_free_vram_mib")
     if key == "gtt_delta_mib":
@@ -671,8 +676,31 @@ def summarize_v10_abba(arms: List[Dict[str, Any]], depths: List[int]) -> Dict[st
     if a_arms and b_arms and a_arms[0].get("logit_probes") and b_arms[0].get("logit_probes"):
         kld_b_vs_a = compute_probe_divergence(a_arms[0]["logit_probes"], b_arms[0]["logit_probes"])
 
+    all_arms_ok = bool(arms) and all(x.get("ok") for x in arms)
+    div_keys = ("div_aggregate_decode_tok_s", "div_aggregate_ms_per_tok", "div_j_per_tok")
+    div_complete = (
+        len(a_arms) >= 2
+        and len(b_arms) >= 2
+        and all(
+            all(extract_metric(arm, k) is not None for arm in a_arms + b_arms)
+            and k in comp
+            for k in div_keys
+        )
+    )
+    probes_ok = bool(
+        kld_b_vs_a
+        and kld_b_vs_a.get("probes_compared") == len(LOGIT_PROBES)
+        and kld_b_vs_a.get("top1_exact_matches") == len(LOGIT_PROBES)
+        and kld_b_vs_a.get("max_kl_top16") is not None
+        and kld_b_vs_a["max_kl_top16"] <= 1e-3
+    )
+    promotion_pass = bool(all_arms_ok and div_complete and probes_ok)
+
     return {
-        "all_arms_ok": all(x.get("ok") for x in arms),
+        "all_arms_ok": all_arms_ok,
+        "promotion_pass": promotion_pass,
+        "div_metrics_complete": div_complete,
+        "probes_gate_ok": probes_ok,
         "builds": {x["arm"]: x.get("build_info") for x in arms},
         "comparison": comp,
         "kld_B1_vs_A1": kld_b_vs_a,
@@ -848,7 +876,7 @@ def main() -> int:
     summary["mode"] = "abba"
     (args.out_dir / "v10_abba_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2), flush=True)
-    return 0 if summary["all_arms_ok"] else 1
+    return 0 if summary["promotion_pass"] else 1
 
 
 if __name__ == "__main__":

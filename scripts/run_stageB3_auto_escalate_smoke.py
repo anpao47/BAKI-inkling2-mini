@@ -235,6 +235,59 @@ class ChainedAuditSandbox:
             return f"ERROR: {type(exc).__name__}: {exc}"
 
 
+def evaluate_stage_b3_run(
+    *,
+    step_logs: list[dict[str, Any]],
+    escalate_after: int,
+    ut_ok: bool,
+    tests_pass: bool,
+    empty_final_replies: int,
+    prefix_hit: float,
+    min_free: float | None,
+    ended_on_tool_call: bool,
+) -> dict[str, Any]:
+    pre_esc_ok = all(
+        (s["effective_effort"] == "minimal" and "auto_escalate=" not in s["reason"])
+        for s in step_logs if s["step"] < escalate_after
+    )
+    post_esc_steps = [s for s in step_logs if s["step"] >= escalate_after]
+    post_esc_ok = bool(post_esc_steps) and all(
+        (
+            s["effective_effort"] == "high"
+            and f"auto_escalate=minimal->high@step{s['step']}" in s["reason"]
+            and s["effective_budget"] == 2048
+            and s["effective_temp"] == 0.6
+            and s["effective_top_p"] == 0.95
+            and s["effective_max_tokens"] == 3584
+        )
+        for s in post_esc_steps
+    )
+    expected_marker = f"auto_escalate=minimal->high@step{escalate_after}"
+    transition_step_hit = any(
+        s["step"] == escalate_after and expected_marker in s["reason"]
+        for s in step_logs
+    )
+    incomplete_response = bool(ended_on_tool_call)
+    overall_pass = bool(
+        ut_ok
+        and pre_esc_ok
+        and post_esc_ok
+        and transition_step_hit
+        and tests_pass
+        and empty_final_replies == 0
+        and (not incomplete_response)
+        and prefix_hit >= 0.80
+        and (min_free is not None and min_free >= 1900.0)
+    )
+    return {
+        "overall_pass": overall_pass,
+        "pre_escalation_minimal_ok": pre_esc_ok,
+        "post_escalation_high_ok": post_esc_ok,
+        "transition_at_configured_step": transition_step_hit,
+        "incomplete_response": incomplete_response,
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Stage B3 Live Hermes Auto-Escalation Smoke")
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
@@ -275,6 +328,7 @@ def main() -> int:
     vram_free_vals: list[float] = []
     junction_vals: list[float] = []
     empty_final_replies = 0
+    ended_on_tool_call = True
     tests_pass = False
     final_test_output = ""
 
@@ -371,6 +425,7 @@ def main() -> int:
             messages.append(asst_msg)
 
             if not tcs:
+                ended_on_tool_call = False
                 if not ct.strip():
                     empty_final_replies += 1
                 break
@@ -400,44 +455,27 @@ def main() -> int:
     prefix_hit = round(sum_cache_n / max(1, sum_cache_n + sum_prompt_n), 4)
     min_free = min(vram_free_vals) if vram_free_vals else gpu_end.get("vram_free_mib")
 
-    # Verify exact step-20 escalation invariants
-    pre_esc_ok = all(
-        (s["effective_effort"] == "minimal" and "auto_escalate=" not in s["reason"])
-        for s in step_logs if s["step"] < args.escalate_after
+    eval_res = evaluate_stage_b3_run(
+        step_logs=step_logs,
+        escalate_after=args.escalate_after,
+        ut_ok=ut_ok,
+        tests_pass=tests_pass,
+        empty_final_replies=empty_final_replies,
+        prefix_hit=prefix_hit,
+        min_free=min_free,
+        ended_on_tool_call=ended_on_tool_call,
     )
-    post_esc_steps = [s for s in step_logs if s["step"] >= args.escalate_after]
-    post_esc_ok = bool(post_esc_steps) and all(
-        (
-            s["effective_effort"] == "high"
-            and f"auto_escalate=minimal->high@step{s['step']}" in s["reason"]
-            and s["effective_budget"] == 2048
-            and s["effective_temp"] == 0.6
-            and s["effective_top_p"] == 0.95
-            and s["effective_max_tokens"] == 3584
-        )
-        for s in post_esc_steps
-    )
-    transition_step_hit = any(s["step"] == args.escalate_after and "auto_escalate=minimal->high@step20" in s["reason"] for s in step_logs)
-
-    overall_pass = bool(
-        ut_ok
-        and pre_esc_ok
-        and post_esc_ok
-        and transition_step_hit
-        and tests_pass
-        and empty_final_replies == 0
-        and prefix_hit >= 0.80
-        and (min_free is not None and min_free >= 1900.0)
-    )
+    overall_pass = eval_res["overall_pass"]
 
     summary = {
         "overall_pass": overall_pass,
         "unit_tests_12_pass": ut_ok,
         "escalate_after_step": args.escalate_after,
         "total_steps": len(step_logs),
-        "pre_escalation_minimal_ok": pre_esc_ok,
-        "post_escalation_high_ok": post_esc_ok,
-        "transition_at_exact_step_20": transition_step_hit,
+        "pre_escalation_minimal_ok": eval_res["pre_escalation_minimal_ok"],
+        "post_escalation_high_ok": eval_res["post_escalation_high_ok"],
+        "transition_at_configured_step": eval_res["transition_at_configured_step"],
+        "incomplete_response": eval_res["incomplete_response"],
         "tests_pass": tests_pass,
         "final_test_output": final_test_output,
         "empty_final_replies": empty_final_replies,
