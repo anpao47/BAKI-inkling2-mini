@@ -1,0 +1,588 @@
+{
+  "date": "2026-12-13",
+  "dataset": {
+    "name": "SWE-bench Verified Disjoint Blind Split (blind25, 100% strict gold-verified, SKIP != PASS)",
+    "total": 25,
+    "disjoint_from": [
+      "m50",
+      "holdout50",
+      "multirepo23"
+    ],
+    "by_repo": {
+      "django/django": 25
+    },
+    "by_difficulty": {
+      "15 min - 1 hour": 14,
+      "<15 min fix": 9,
+      "1-4 hours": 2
+    }
+  },
+  "zero_leakage_end_to_end": true,
+  "selector": "Track 1A CPU-only (Component 1C excluded per negative verdict)",
+  "elapsed_s": 51.06,
+  "gpu_guard_summary": null,
+  "router_diagnostics": {
+    "pass1_true_passes": 17,
+    "pass1_true_misses": 8,
+    "accepted_count": 17,
+    "escalated_count": 8,
+    "pass1_passes_correctly_accepted": 14,
+    "pass1_passes_false_escalated": 3,
+    "pass1_misses_correctly_escalated": 5,
+    "pass1_misses_false_accepted": 3
+  },
+  "oracle_within_routed_arms": {
+    "resolved": 17,
+    "total": 25,
+    "rate_pct": 68.0,
+    "wilson_95_ci_pct": [
+      48.41,
+      82.79
+    ]
+  },
+  "policies": {
+    "pass1_only": {
+      "resolved": 17,
+      "total": 25,
+      "rate_pct": 68.0,
+      "wilson_95_ci_pct": [
+        48.41,
+        82.79
+      ],
+      "rescues_of_p1_misses": 0,
+      "regressions_on_p1_passes": 0,
+      "gained_ids": [],
+      "regressed_ids": [],
+      "paired_mcnemar_vs_pass1": {
+        "n": 25,
+        "base_resolved": 17,
+        "cand_resolved": 17,
+        "delta_pp": 0.0,
+        "both_pass": 17,
+        "cand_only_wins": 0,
+        "base_only_wins": 0,
+        "both_fail": 8,
+        "mcnemar_exact_p": 1.0
+      },
+      "total_energy_kj": 370.7,
+      "kj_per_solve": 21.81
+    },
+    "routed_s4_overwrite": {
+      "resolved": 17,
+      "total": 25,
+      "rate_pct": 68.0,
+      "wilson_95_ci_pct": [
+        48.41,
+        82.79
+      ],
+      "rescues_of_p1_misses": 0,
+      "regressions_on_p1_passes": 0,
+      "gained_ids": [],
+      "regressed_ids": [],
+      "paired_mcnemar_vs_pass1": {
+        "n": 25,
+        "base_resolved": 17,
+        "cand_resolved": 17,
+        "delta_pp": 0.0,
+        "both_pass": 17,
+        "cand_only_wins": 0,
+        "base_only_wins": 0,
+        "both_fail": 8,
+        "mcnemar_exact_p": 1.0
+      },
+      "total_energy_kj": 681.79,
+      "kj_per_solve": 40.11
+    },
+    "routed_s4_track1a": {
+      "resolved": 17,
+      "total": 25,
+      "rate_pct": 68.0,
+      "wilson_95_ci_pct": [
+        48.41,
+        82.79
+      ],
+      "rescues_of_p1_misses": 0,
+      "regressions_on_p1_passes": 0,
+      "gained_ids": [],
+      "regressed_ids": [],
+      "paired_mcnemar_vs_pass1": {
+        "n": 25,
+        "base_resolved": 17,
+        "cand_resolved": 17,
+        "delta_pp": 0.0,
+        "both_pass": 17,
+        "cand_only_wins": 0,
+        "base_only_wins": 0,
+        "both_fail": 8,
+        "mcnemar_exact_p": 1.0
+      },
+      "total_energy_kj": 681.79,
+      "kj_per_solve": 40.11
+    },
+    "routed_plan2v2_A_track1a": {
+      "resolved": 17,
+      "total": 25,
+      "rate_pct": 68.0,
+      "wilson_95_ci_pct": [
+        48.41,
+        82.79
+      ],
+      "rescues_of_p1_misses": 0,
+      "regressions_on_p1_passes": 0,
+      "gained_ids": [],
+      "regressed_ids": [],
+      "paired_mcnemar_vs_pass1": {
+        "n": 25,
+        "base_resolved": 17,
+        "cand_resolved": 17,
+        "delta_pp": 0.0,
+        "both_pass": 17,
+        "cand_only_wins": 0,
+        "base_only_wins": 0,
+        "both_fail": 8,
+        "mcnemar_exact_p": 1.0
+      },
+      "total_energy_kj": 726.64,
+      "kj_per_solve": 42.74
+    },
+    "routed_compact_2arm_track1a": {
+      "resolved": 17,
+      "total": 25,
+      "rate_pct": 68.0,
+      "wilson_95_ci_pct": [
+        48.41,
+        82.79
+      ],
+      "rescues_of_p1_misses": 0,
+      "regressions_on_p1_passes": 0,
+      "gained_ids": [],
+      "regressed_ids": [],
+      "paired_mcnemar_vs_pass1": {
+        "n": 25,
+        "base_resolved": 17,
+        "cand_resolved": 17,
+        "delta_pp": 0.0,
+        "both_pass": 17,
+        "cand_only_wins": 0,
+        "base_only_wins": 0,
+        "both_fail": 8,
+        "mcnemar_exact_p": 1.0
+      },
+      "total_energy_kj": 1037.73,
+      "kj_per_solve": 61.04
+    }
+  },
+  "paired_mcnemar_compact2arm_vs_routed_s4": {
+    "n": 25,
+    "base_resolved": 17,
+    "cand_resolved": 17,
+    "delta_pp": 0.0,
+    "both_pass": 17,
+    "cand_only_wins": 0,
+    "base_only_wins": 0,
+    "both_fail": 8,
+    "mcnemar_exact_p": 1.0
+  },
+  "per_task": [
+    {
+      "instance_id": "django__django-14771",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "route": "escalate_pass2",
+      "route_reasons": [
+        "hit_step_cap"
+      ],
+      "pass1_resolved": false,
+      "s4_overwrite_resolved": false,
+      "s4_track1a_resolved": false,
+      "plan2v2_A_track1a_resolved": false,
+      "compact_2arm_track1a_arm": "blind_plan2v2_A",
+      "compact_2arm_track1a_resolved": false,
+      "oracle_routed_resolved": false
+    },
+    {
+      "instance_id": "django__django-14434",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "route": "accept_pass1",
+      "route_reasons": [
+        "verified_clean_pass1"
+      ],
+      "pass1_resolved": true,
+      "s4_overwrite_resolved": true,
+      "s4_track1a_resolved": true,
+      "plan2v2_A_track1a_resolved": true,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": true,
+      "oracle_routed_resolved": true
+    },
+    {
+      "instance_id": "django__django-14915",
+      "repo": "django/django",
+      "difficulty": "<15 min fix",
+      "route": "accept_pass1",
+      "route_reasons": [
+        "verified_clean_pass1"
+      ],
+      "pass1_resolved": true,
+      "s4_overwrite_resolved": true,
+      "s4_track1a_resolved": true,
+      "plan2v2_A_track1a_resolved": true,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": true,
+      "oracle_routed_resolved": true
+    },
+    {
+      "instance_id": "django__django-15315",
+      "repo": "django/django",
+      "difficulty": "<15 min fix",
+      "route": "accept_pass1",
+      "route_reasons": [
+        "verified_clean_pass1"
+      ],
+      "pass1_resolved": true,
+      "s4_overwrite_resolved": true,
+      "s4_track1a_resolved": true,
+      "plan2v2_A_track1a_resolved": true,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": true,
+      "oracle_routed_resolved": true
+    },
+    {
+      "instance_id": "django__django-15380",
+      "repo": "django/django",
+      "difficulty": "<15 min fix",
+      "route": "accept_pass1",
+      "route_reasons": [
+        "verified_clean_pass1"
+      ],
+      "pass1_resolved": true,
+      "s4_overwrite_resolved": true,
+      "s4_track1a_resolved": true,
+      "plan2v2_A_track1a_resolved": true,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": true,
+      "oracle_routed_resolved": true
+    },
+    {
+      "instance_id": "django__django-14792",
+      "repo": "django/django",
+      "difficulty": "<15 min fix",
+      "route": "accept_pass1",
+      "route_reasons": [
+        "verified_clean_pass1"
+      ],
+      "pass1_resolved": true,
+      "s4_overwrite_resolved": true,
+      "s4_track1a_resolved": true,
+      "plan2v2_A_track1a_resolved": true,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": true,
+      "oracle_routed_resolved": true
+    },
+    {
+      "instance_id": "django__django-15161",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "route": "escalate_pass2",
+      "route_reasons": [
+        "repro_not_all_passed:0/1"
+      ],
+      "pass1_resolved": false,
+      "s4_overwrite_resolved": false,
+      "s4_track1a_resolved": false,
+      "plan2v2_A_track1a_resolved": false,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": false,
+      "oracle_routed_resolved": false
+    },
+    {
+      "instance_id": "django__django-14631",
+      "repo": "django/django",
+      "difficulty": "1-4 hours",
+      "route": "escalate_pass2",
+      "route_reasons": [
+        "no_valid_clean_patch"
+      ],
+      "pass1_resolved": true,
+      "s4_overwrite_resolved": true,
+      "s4_track1a_resolved": true,
+      "plan2v2_A_track1a_resolved": true,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": true,
+      "oracle_routed_resolved": true
+    },
+    {
+      "instance_id": "django__django-14311",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "route": "accept_pass1",
+      "route_reasons": [
+        "verified_clean_pass1"
+      ],
+      "pass1_resolved": true,
+      "s4_overwrite_resolved": true,
+      "s4_track1a_resolved": true,
+      "plan2v2_A_track1a_resolved": true,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": true,
+      "oracle_routed_resolved": true
+    },
+    {
+      "instance_id": "django__django-14351",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "route": "escalate_pass2",
+      "route_reasons": [
+        "no_valid_clean_patch"
+      ],
+      "pass1_resolved": false,
+      "s4_overwrite_resolved": false,
+      "s4_track1a_resolved": false,
+      "plan2v2_A_track1a_resolved": false,
+      "compact_2arm_track1a_arm": "blind_s4",
+      "compact_2arm_track1a_resolved": false,
+      "oracle_routed_resolved": false
+    },
+    {
+      "instance_id": "django__django-14011",
+      "repo": "django/django",
+      "difficulty": "1-4 hours",
+      "route": "accept_pass1",
+      "route_reasons": [
+        "verified_clean_pass1"
+      ],
+      "pass1_resolved": false,
+      "s4_overwrite_resolved": false,
+      "s4_track1a_resolved": false,
+      "plan2v2_A_track1a_resolved": false,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": false,
+      "oracle_routed_resolved": false
+    },
+    {
+      "instance_id": "django__django-14493",
+      "repo": "django/django",
+      "difficulty": "<15 min fix",
+      "route": "accept_pass1",
+      "route_reasons": [
+        "verified_clean_pass1"
+      ],
+      "pass1_resolved": true,
+      "s4_overwrite_resolved": true,
+      "s4_track1a_resolved": true,
+      "plan2v2_A_track1a_resolved": true,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": true,
+      "oracle_routed_resolved": true
+    },
+    {
+      "instance_id": "django__django-15280",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "route": "escalate_pass2",
+      "route_reasons": [
+        "no_valid_clean_patch"
+      ],
+      "pass1_resolved": false,
+      "s4_overwrite_resolved": false,
+      "s4_track1a_resolved": false,
+      "plan2v2_A_track1a_resolved": false,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": false,
+      "oracle_routed_resolved": false
+    },
+    {
+      "instance_id": "django__django-13964",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "route": "accept_pass1",
+      "route_reasons": [
+        "verified_clean_pass1"
+      ],
+      "pass1_resolved": true,
+      "s4_overwrite_resolved": true,
+      "s4_track1a_resolved": true,
+      "plan2v2_A_track1a_resolved": true,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": true,
+      "oracle_routed_resolved": true
+    },
+    {
+      "instance_id": "django__django-15467",
+      "repo": "django/django",
+      "difficulty": "<15 min fix",
+      "route": "accept_pass1",
+      "route_reasons": [
+        "verified_clean_pass1"
+      ],
+      "pass1_resolved": true,
+      "s4_overwrite_resolved": true,
+      "s4_track1a_resolved": true,
+      "plan2v2_A_track1a_resolved": true,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": true,
+      "oracle_routed_resolved": true
+    },
+    {
+      "instance_id": "django__django-14140",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "route": "accept_pass1",
+      "route_reasons": [
+        "verified_clean_pass1"
+      ],
+      "pass1_resolved": false,
+      "s4_overwrite_resolved": false,
+      "s4_track1a_resolved": false,
+      "plan2v2_A_track1a_resolved": false,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": false,
+      "oracle_routed_resolved": false
+    },
+    {
+      "instance_id": "django__django-15561",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "route": "accept_pass1",
+      "route_reasons": [
+        "verified_clean_pass1"
+      ],
+      "pass1_resolved": true,
+      "s4_overwrite_resolved": true,
+      "s4_track1a_resolved": true,
+      "plan2v2_A_track1a_resolved": true,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": true,
+      "oracle_routed_resolved": true
+    },
+    {
+      "instance_id": "django__django-14034",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "route": "accept_pass1",
+      "route_reasons": [
+        "verified_clean_pass1"
+      ],
+      "pass1_resolved": false,
+      "s4_overwrite_resolved": false,
+      "s4_track1a_resolved": false,
+      "plan2v2_A_track1a_resolved": false,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": false,
+      "oracle_routed_resolved": false
+    },
+    {
+      "instance_id": "django__django-15037",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "route": "accept_pass1",
+      "route_reasons": [
+        "verified_clean_pass1"
+      ],
+      "pass1_resolved": true,
+      "s4_overwrite_resolved": true,
+      "s4_track1a_resolved": true,
+      "plan2v2_A_track1a_resolved": true,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": true,
+      "oracle_routed_resolved": true
+    },
+    {
+      "instance_id": "django__django-15382",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "route": "accept_pass1",
+      "route_reasons": [
+        "verified_clean_pass1"
+      ],
+      "pass1_resolved": true,
+      "s4_overwrite_resolved": true,
+      "s4_track1a_resolved": true,
+      "plan2v2_A_track1a_resolved": true,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": true,
+      "oracle_routed_resolved": true
+    },
+    {
+      "instance_id": "django__django-14580",
+      "repo": "django/django",
+      "difficulty": "<15 min fix",
+      "route": "accept_pass1",
+      "route_reasons": [
+        "verified_clean_pass1"
+      ],
+      "pass1_resolved": true,
+      "s4_overwrite_resolved": true,
+      "s4_track1a_resolved": true,
+      "plan2v2_A_track1a_resolved": true,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": true,
+      "oracle_routed_resolved": true
+    },
+    {
+      "instance_id": "django__django-15695",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "route": "escalate_pass2",
+      "route_reasons": [
+        "no_valid_clean_patch"
+      ],
+      "pass1_resolved": false,
+      "s4_overwrite_resolved": false,
+      "s4_track1a_resolved": false,
+      "plan2v2_A_track1a_resolved": false,
+      "compact_2arm_track1a_arm": "",
+      "compact_2arm_track1a_resolved": false,
+      "oracle_routed_resolved": false
+    },
+    {
+      "instance_id": "django__django-15104",
+      "repo": "django/django",
+      "difficulty": "<15 min fix",
+      "route": "accept_pass1",
+      "route_reasons": [
+        "verified_clean_pass1"
+      ],
+      "pass1_resolved": true,
+      "s4_overwrite_resolved": true,
+      "s4_track1a_resolved": true,
+      "plan2v2_A_track1a_resolved": true,
+      "compact_2arm_track1a_arm": "orig_pass1",
+      "compact_2arm_track1a_resolved": true,
+      "oracle_routed_resolved": true
+    },
+    {
+      "instance_id": "django__django-15554",
+      "repo": "django/django",
+      "difficulty": "15 min - 1 hour",
+      "route": "escalate_pass2",
+      "route_reasons": [
+        "hit_step_cap"
+      ],
+      "pass1_resolved": true,
+      "s4_overwrite_resolved": true,
+      "s4_track1a_resolved": true,
+      "plan2v2_A_track1a_resolved": true,
+      "compact_2arm_track1a_arm": "blind_s4",
+      "compact_2arm_track1a_resolved": true,
+      "oracle_routed_resolved": true
+    },
+    {
+      "instance_id": "django__django-14765",
+      "repo": "django/django",
+      "difficulty": "<15 min fix",
+      "route": "escalate_pass2",
+      "route_reasons": [
+        "zero_positive_verification"
+      ],
+      "pass1_resolved": true,
+      "s4_overwrite_resolved": true,
+      "s4_track1a_resolved": true,
+      "plan2v2_A_track1a_resolved": true,
+      "compact_2arm_track1a_arm": "blind_plan2v2_A",
+      "compact_2arm_track1a_resolved": true,
+      "oracle_routed_resolved": true
+    }
+  ]
+}

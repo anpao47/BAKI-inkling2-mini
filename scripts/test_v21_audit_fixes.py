@@ -88,6 +88,7 @@ import run_track7_swebench80_v20 as t7  # noqa: E402
 import run_track8_multirepo_v20 as t8  # noqa: E402
 import run_track9_s5select_v4 as t9  # noqa: E402
 import run_track9_pairwise_judge_1c as t9c  # noqa: E402
+import run_track10_blind25_v21 as t10  # noqa: E402
 import v10_bench_harness as v10  # noqa: E402
 import run_stageB3_auto_escalate_smoke as b3  # noqa: E402
 
@@ -829,6 +830,80 @@ class TestComponent1CPairwiseJudge(unittest.TestCase):
         )
         self.assertTrue(miss["cache_miss"])
         self.assertEqual(miss["outcome"], "cache_miss_offline")
+
+
+class TestBlind25ZeroLeakageRouter(unittest.TestCase):
+    """Verify Pass-1 zero-leakage router accept/escalate rules and label-permutation invariance."""
+
+    def test_router_accept_escalate_and_label_permutation_invariance(self) -> None:
+        orig_export = t2.prep.export_clean_sandbox
+        orig_apply = t2.prep.apply_patch_str
+        orig_venvs = t2.prep.VENVS
+        fake_venv = Path(tempfile.mkdtemp(prefix="baki_rt_venv_"))
+        try:
+            (fake_venv / "django" / "bin").mkdir(parents=True)
+            os.symlink(sys.executable, fake_venv / "django" / "bin" / "python")
+            t2.prep.VENVS = fake_venv
+
+            def fake_export(_rk: str, _bc: str, dest: Path) -> None:
+                _init_temp_git_repo(dest, {"pkg/mathx.py": "def mul(a, b):\n    return a + b\n"})
+
+            def fake_apply(sb: Path, patch_txt: str) -> tuple[bool, str]:
+                p = subprocess.run(
+                    ["git", "apply", "--whitespace=nowarn", "-"],
+                    input=patch_txt,
+                    cwd=str(sb),
+                    capture_output=True,
+                    text=True,
+                )
+                return p.returncode == 0, p.stderr
+
+            t2.prep.export_clean_sandbox = fake_export
+            t2.prep.apply_patch_str = fake_apply
+
+            patch_fix = (
+                "diff --git a/pkg/mathx.py b/pkg/mathx.py\n"
+                "--- a/pkg/mathx.py\n+++ b/pkg/mathx.py\n"
+                "@@ -1,2 +1,2 @@\n def mul(a, b):\n-    return a + b\n+    return a * b\n"
+            )
+            repro = "from pkg.mathx import mul\nassert mul(3, 4) == 12\n"
+            task_a = {
+                "instance_id": "demo__mul-1",
+                "repo": "demo/mathx",
+                "repo_key": "django",
+                "version": "1.0",
+                "base_commit": "deadbeef",
+                "problem_statement": "mul must multiply",
+                "test_patch": "SECRET_A",
+                "FAIL_TO_PASS": ["test_mul"],
+                "PASS_TO_PASS": ["test_other"],
+                "patch": patch_fix,
+            }
+            task_b = dict(task_a, test_patch="SECRET_B", FAIL_TO_PASS=["x"], PASS_TO_PASS=["y"], patch="OTHER")
+
+            # Clean verified Pass 1 -> accept_pass1 (invariant to hidden resolved=True vs False!)
+            p1_a = {"model_patch": patch_fix, "hit_step_cap": False, "resolved": False, "repro_scripts": [{"sha": "r1", "content": repro}]}
+            p1_b = {"model_patch": patch_fix, "hit_step_cap": False, "resolved": True, "repro_scripts": [{"sha": "r1", "content": repro}]}
+            r_a = t10.route_pass1_zero_leakage(task_a, p1_a)
+            r_b = t10.route_pass1_zero_leakage(task_b, p1_b)
+            self.assertEqual(r_a, r_b)
+            self.assertEqual(r_a["route"], "accept_pass1")
+            self.assertFalse(r_a["escalate"])
+
+            # Hit step cap -> must escalate even if repro passes
+            r_cap = t10.route_pass1_zero_leakage(task_a, dict(p1_a, hit_step_cap=True))
+            self.assertTrue(r_cap["escalate"])
+            self.assertIn("hit_step_cap", r_cap["reasons"])
+
+            # Zero verification (no repro and no base tests) -> must escalate
+            r_nover = t10.route_pass1_zero_leakage(task_a, {"model_patch": patch_fix, "hit_step_cap": False, "repro_scripts": []})
+            self.assertTrue(r_nover["escalate"])
+            self.assertIn("zero_positive_verification", r_nover["reasons"])
+        finally:
+            t2.prep.export_clean_sandbox = orig_export
+            t2.prep.apply_patch_str = orig_apply
+            t2.prep.VENVS = orig_venvs
+            shutil.rmtree(fake_venv, ignore_errors=True)
 
 
 if __name__ == "__main__":
