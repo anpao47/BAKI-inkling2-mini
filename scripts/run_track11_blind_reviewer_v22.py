@@ -108,17 +108,22 @@ REVIEWER_SYSTEM_PROMPT = (
     "(plus run_readonly_test if enabled). You CANNOT edit files.\n"
     "Your goal is HIGH PRECISION: avoid false alarms on correct patches, and flag DEFECT only "
     "when you have verified a concrete, reproducible bug or missed requirement directly in the code.\n"
+    "CRITICAL RULE ON SOURCE-ONLY PATCHES:\n"
+    "- P0 is a source-code-only patch applied to unmodified base_commit (test updates are NOT part of P0).\n"
+    "- If an existing test in base_commit fails ONLY because that old test hardcodes the old buggy behavior "
+    "that the Problem Statement explicitly asks to change, that is EXPECTED and is NOT a defect in P0.\n"
+    "- NEVER flag DEFECT merely because an outdated pre-fix test fails when P0 implements the requested fix.\n"
     "When you finish inspecting, output ONLY a single valid JSON object (no surrounding prose) matching "
     "EXACTLY one of these three schemas:\n"
     '1. {"verdict": "ACCEPT", "confidence": "high"|"medium", "summary": "<concise justification>"}\n'
     '2. {"verdict": "ABSTAIN", "reason": "<why uncertain or insufficient evidence>"}\n'
-    '3. {"verdict": "DEFECT", "findings": [{"file": "<repo-relative path>", "lines": "<line or range>", '
-    '"failure_condition": "<exact concrete bug/edge case>", "repro_or_test": "<minimal executable check or test>"}]}\n'
+    '3. {"verdict": "DEFECT", "findings": [{"file": "<repo-relative source file path>", "lines": "<line or range>", '
+    '"failure_condition": "<exact concrete bug/edge case in P0>", "repro_or_test": "<minimal executable check or test>"}]}\n'
     "Rules:\n"
     "- Use ACCEPT when the patch cleanly and completely addresses the problem statement with no verified bugs.\n"
     "- Use ABSTAIN when you are uncertain—never speculate or nitpick style.\n"
-    "- Use DEFECT ONLY when every finding cites an exact file path, exact line/range, concrete failure condition, "
-    "and minimal executable reproduction/test check."
+    "- Use DEFECT ONLY when every finding cites an exact source file path, exact line/range, concrete failure "
+    "condition in P0, and minimal executable reproduction/test check."
 )
 
 
@@ -224,7 +229,67 @@ def _safe_resolve_under(root: Path, rel: str) -> Path | None:
         return None
 
 
-def execute_readonly_tool(
+_ENV_OR_SYNTAX_ERR_PATTERNS = (
+    "command not found",
+    "ERROR: usage:",
+    "ERROR: file or directory not found",
+    "ERROR: unrecognized arguments",
+    'File "<string>"',
+)
+
+
+def classify_readonly_test_outcome(
+    command: str,
+    rc: int | None,
+    output: str,
+    timed_out: bool,
+    *,
+    patch_apply_failed: bool = False,
+) -> dict[str, Any]:
+    """Classify a `run_readonly_test` execution to separate genuine P0 failures from command/syntax errors."""
+    cmd_l = (command or "").strip().lower()
+    out_s = str(output or "")
+    is_existing_suite = bool(
+        re.search(r"\b(?:pytest|runtests\.py|unittest)\b", cmd_l)
+        and ("-c " not in cmd_l and "-c'" not in cmd_l and '-c"' not in cmd_l)
+    )
+    if patch_apply_failed:
+        return {
+            "command": command,
+            "rc": -1,
+            "timed_out": False,
+            "failed": True,
+            "env_or_syntax_error": False,
+            "is_existing_suite": False,
+            "valid_repro_failure": True,
+            "patch_apply_failed": True,
+        }
+    failed = bool((not timed_out) and (rc is not None) and (rc != 0))
+    env_or_syntax = False
+    if failed:
+        if rc in (126, 127):
+            env_or_syntax = True
+        elif rc in (2, 4) and ("pytest" in cmd_l) and any(
+            pat in out_s for pat in ("ERROR: usage:", "ERROR: file or directory not found", "ERROR: unrecognized arguments")
+        ):
+            env_or_syntax = True
+        elif 'File "<string>"' in out_s and ("SyntaxError:" in out_s or "IndentationError:" in out_s):
+            env_or_syntax = True
+        elif "command not found" in out_s.lower():
+            env_or_syntax = True
+    return {
+        "command": command,
+        "rc": rc,
+        "timed_out": bool(timed_out),
+        "failed": failed,
+        "env_or_syntax_error": env_or_syntax,
+        "is_existing_suite": is_existing_suite,
+        "valid_repro_failure": bool(failed and (not env_or_syntax)),
+        "patch_apply_failed": False,
+    }
+
+
+def execute_readonly_tool_detailed(
     tool_name: str,
     arguments: dict[str, Any],
     *,
@@ -232,30 +297,30 @@ def execute_readonly_tool(
     p0_patch: str,
     clean_task: dict[str, Any],
     allow_readonly_test: bool = False,
-) -> str:
-    """Independently enforce strict read-only tool execution."""
+) -> tuple[str, dict[str, Any] | None]:
+    """Independently enforce strict read-only tool execution and return (output_text, optional_test_meta)."""
     if tool_name not in READONLY_TOOL_NAMES:
-        return f"ERROR: tool '{tool_name}' is forbidden in read-only reviewer profile."
+        return f"ERROR: tool '{tool_name}' is forbidden in read-only reviewer profile.", None
     if tool_name == "run_readonly_test" and not allow_readonly_test:
-        return "ERROR: run_readonly_test is disabled for this review run."
+        return "ERROR: run_readonly_test is disabled for this review run.", None
 
     if tool_name == "view_diff":
         if not p0_patch.strip():
-            return "(empty P0 patch)"
-        return p0_patch[:24000]
+            return "(empty P0 patch)", None
+        return p0_patch[:24000], None
 
     if tool_name == "list_dir":
         target = _safe_resolve_under(repo_root, str(arguments.get("path", ".")))
         if target is None or not target.is_dir():
-            return f"ERROR: directory not found: {arguments.get('path', '.')}"
+            return f"ERROR: directory not found: {arguments.get('path', '.')}", None
         entries = sorted(p.name + ("/" if p.is_dir() else "") for p in target.iterdir())
-        return "\n".join(entries[:200])
+        return "\n".join(entries[:200]), None
 
     if tool_name == "read_file":
         rel = str(arguments.get("path", ""))
         target = _safe_resolve_under(repo_root, rel)
         if target is None or not target.is_file():
-            return f"ERROR: file not found: {rel}"
+            return f"ERROR: file not found: {rel}", None
         lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
         s = max(1, int(arguments.get("start_line") or 1))
         e = min(len(lines), int(arguments.get("end_line") or (s + 160)))
@@ -263,28 +328,28 @@ def execute_readonly_tool(
             e = min(len(lines), s + 80)
         e = min(e, s + 250)
         numbered = [f"{ln}: {lines[ln - 1]}" for ln in range(s, e + 1)]
-        return f"# {rel} (lines {s}-{e} of {len(lines)})\n" + "\n".join(numbered)
+        return f"# {rel} (lines {s}-{e} of {len(lines)})\n" + "\n".join(numbered), None
 
     if tool_name == "search_code":
         pat = str(arguments.get("pattern") or "").strip()
         if not pat:
-            return "ERROR: empty search pattern"
+            return "ERROR: empty search pattern", None
         sub = str(arguments.get("path") or ".")
         target = _safe_resolve_under(repo_root, sub)
         if target is None or not target.exists():
-            return f"ERROR: search path not found: {sub}"
+            return f"ERROR: search path not found: {sub}", None
         cmd = ["grep", "-rn", "-E", "--binary-files=without-match", "-m", "60", pat, str(target)]
         rc, out, timed_out = t9._run_subprocess_isolated(cmd, cwd=repo_root, env=os.environ.copy(), timeout_s=15)
         if timed_out:
-            return "ERROR: search timed out"
+            return "ERROR: search timed out", None
         prefix = str(repo_root.resolve()) + "/"
         cleaned = "\n".join(line.replace(prefix, "", 1) for line in out.splitlines()[:80])
-        return cleaned if cleaned.strip() else "(no matches)"
+        return (cleaned if cleaned.strip() else "(no matches)"), None
 
     if tool_name == "run_readonly_test":
         cmd_str = str(arguments.get("command") or "").strip()
         if not cmd_str:
-            return "ERROR: empty command"
+            return "ERROR: empty command", None
         # Run inside an isolated disposable copy of base_commit + P0 so repo_root is NEVER mutated
         SANDBOX_PARENT.mkdir(parents=True, exist_ok=True)
         td = Path(tempfile.mkdtemp(prefix="baki_revtest_", dir=str(SANDBOX_PARENT)))
@@ -294,18 +359,40 @@ def execute_readonly_tool(
             if p0_patch.strip():
                 ok_a, msg_a = t2.prep.apply_patch_str(td, p0_patch)
                 if not ok_a:
-                    return f"P0_PATCH_APPLY_FAILED: {msg_a[:300]}"
+                    meta = classify_readonly_test_outcome(cmd_str, -1, msg_a, False, patch_apply_failed=True)
+                    return f"P0_PATCH_APPLY_FAILED: {msg_a[:300]}", meta
             py, env = t9._task_python_env(clean_task, td, scr)
-            # Rewrite bare `python` prefix to venv python
             run_cmd = ["bash", "-lc", f'export PATH="{Path(py).parent}:$PATH"; {cmd_str}']
             rc, out, timed_out = t9._run_subprocess_isolated(run_cmd, cwd=td, env=env, timeout_s=45)
             status = "TIMEOUT" if timed_out else f"EXIT={rc}"
-            return f"[{status}]\n{out[-6000:]}"
+            meta = classify_readonly_test_outcome(cmd_str, rc, out, timed_out)
+            return f"[{status}]\n{out[-6000:]}", meta
         finally:
             shutil.rmtree(td, ignore_errors=True)
             shutil.rmtree(scr, ignore_errors=True)
 
-    return f"ERROR: unhandled tool '{tool_name}'"
+    return f"ERROR: unhandled tool '{tool_name}'", None
+
+
+def execute_readonly_tool(
+    tool_name: str,
+    arguments: dict[str, Any],
+    *,
+    repo_root: Path,
+    p0_patch: str,
+    clean_task: dict[str, Any],
+    allow_readonly_test: bool = False,
+) -> str:
+    """Backward-compatible string wrapper over `execute_readonly_tool_detailed`."""
+    out, _ = execute_readonly_tool_detailed(
+        tool_name,
+        arguments,
+        repo_root=repo_root,
+        p0_patch=p0_patch,
+        clean_task=clean_task,
+        allow_readonly_test=allow_readonly_test,
+    )
+    return out
 
 
 def _extract_json_object(raw_text: str) -> dict[str, Any] | None:
@@ -359,6 +446,10 @@ def parse_and_validate_verdict(
     *,
     repo_root: Path | None = None,
     p0_patch: str = "",
+    require_repro_failure: bool = False,
+    require_custom_repro: bool = False,
+    require_non_test_source_file: bool = False,
+    test_executions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """
     Parse and strictly enforce the Track B 3-verdict structured JSON contract:
@@ -366,7 +457,8 @@ def parse_and_validate_verdict(
       - ABSTAIN(reason)
       - DEFECT(findings: non-empty list where each item has non-empty file, lines,
         failure_condition, and repro_or_test)
-    Any malformed output or DEFECT missing required fields is automatically downgraded to ABSTAIN.
+    Any malformed output, DEFECT missing required fields, or (when enabled) DEFECT lacking
+    an observed non-zero `run_readonly_test` failure is automatically downgraded to ABSTAIN.
     """
     obj = _extract_json_object(raw_text)
     if not obj or not isinstance(obj.get("verdict"), str):
@@ -429,6 +521,7 @@ def parse_and_validate_verdict(
         diff_files = _extract_diff_files(p0_patch)
         valid_findings: list[dict[str, str]] = []
         all_files_exist = True
+        rejected_test_only_citations = 0
         for item in raw_findings:
             if not isinstance(item, dict):
                 continue
@@ -437,6 +530,10 @@ def parse_and_validate_verdict(
             cond = str(item.get("failure_condition") or "").strip()
             repro = str(item.get("repro_or_test") or "").strip()
             if not (fpath and lines and cond and repro):
+                continue
+            # Reject findings citing unmodified test files (source-only P0 does not include test_patch)
+            if require_non_test_source_file and t2._is_tracked_test_file(fpath) and (fpath not in diff_files):
+                rejected_test_only_citations += 1
                 continue
             # Check file existence in repo_root or diff
             file_ok = (fpath in diff_files) or (repo_root is not None and (_safe_resolve_under(repo_root, fpath) is not None and _safe_resolve_under(repo_root, fpath).is_file()))
@@ -451,20 +548,52 @@ def parse_and_validate_verdict(
             })
 
         if not valid_findings:
+            reason = (
+                "defect_cited_unmodified_test_file_only"
+                if rejected_test_only_citations > 0 and all_files_exist
+                else "defect_findings_incomplete_or_invalid_file_citation"
+            )
             return {
                 "verdict": "ABSTAIN",
                 "raw_verdict": "DEFECT",
                 "downgraded_from_defect": True,
-                "reason": "defect_findings_incomplete_or_invalid_file_citation",
+                "reason": reason,
                 "findings": [],
                 "citation_valid": False,
+                "repro_verified": False,
             }
+
+        execs = list(test_executions or [])
+        if require_custom_repro:
+            repro_ok = any(
+                bool(e.get("valid_repro_failure")) and (not bool(e.get("is_existing_suite")))
+                for e in execs
+            )
+        else:
+            repro_ok = any(bool(e.get("valid_repro_failure")) for e in execs)
+
+        if require_repro_failure and not repro_ok:
+            return {
+                "verdict": "ABSTAIN",
+                "raw_verdict": "DEFECT",
+                "downgraded_from_defect": True,
+                "reason": (
+                    "defect_not_backed_by_failing_custom_repro"
+                    if require_custom_repro
+                    else "defect_not_backed_by_failing_readonly_test"
+                ),
+                "findings": [],
+                "citation_valid": all_files_exist,
+                "repro_verified": False,
+            }
+
         return {
             "verdict": "DEFECT",
             "raw_verdict": "DEFECT",
             "downgraded_from_defect": False,
             "findings": valid_findings,
             "citation_valid": all_files_exist,
+            "repro_verified": bool(repro_ok) if require_repro_failure else None,
         }
 
     return {
@@ -551,12 +680,19 @@ def review_patch_with_baki(
     max_steps: int = 16,
     reasoning_effort: str = "medium",
     allow_readonly_test: bool = False,
+    require_repro_failure: bool = False,
+    require_custom_repro: bool = False,
+    require_non_test_source_file: bool = False,
     seed: int = 42,
     gpu_guard: Any | None = None,
 ) -> dict[str, Any]:
     """Run blinded read-only BAKI review on a single sanitized task + frozen P0 patch."""
     if not is_approved_reviewer_route(base_url, model):
         raise ValueError(f"Unapproved BAKI reviewer endpoint/model: {base_url} / {model}")
+
+    eff_allow_test = bool(allow_readonly_test or require_repro_failure or require_custom_repro)
+    eff_req_repro = bool(require_repro_failure or require_custom_repro)
+    eff_non_test_src = bool(require_non_test_source_file or eff_req_repro)
 
     SANDBOX_PARENT.mkdir(parents=True, exist_ok=True)
     td = Path(tempfile.mkdtemp(prefix=f"baki_rev_{clean_task['instance_id']}_", dir=str(SANDBOX_PARENT)))
@@ -567,18 +703,29 @@ def review_patch_with_baki(
     tool_calls_used = 0
     readonly_violations_blocked = 0
     nudge_detected = False
+    test_executions: list[dict[str, Any]] = []
 
     try:
         t9._export_task_sandbox(clean_task, td)
-        tools = build_readonly_tool_schemas(allow_readonly_test=allow_readonly_test)
+        tools = build_readonly_tool_schemas(allow_readonly_test=eff_allow_test)
         p0 = clean_task["p0_patch"]
-        extra_test_guidance = (
-            " You have `run_readonly_test` enabled: write a minimal inline `python -c ...` reproduction "
-            "or run an existing relevant test against the disposable `base_commit + P0` sandbox to verify "
-            "edge cases and confirm whether P0 actually fixes the reported bug before deciding ACCEPT vs DEFECT."
-            if allow_readonly_test
-            else ""
-        )
+        if eff_req_repro:
+            extra_test_guidance = (
+                " You have `run_readonly_test` enabled with an EXECUTION-BACKED DEFECT GATE: "
+                "write and run a minimal inline `python -c ...` assertion against the disposable `base_commit + P0` "
+                "sandbox to test both the exact bug scenario from the Problem Statement and boundary edge cases. "
+                "Do NOT flag DEFECT solely because an old pre-fix test in `base_commit` asserts the outdated buggy behavior; "
+                "a DEFECT verdict MUST cite a non-test source file and be backed by an actual failing (`EXIT != 0`) "
+                "`run_readonly_test` reproduction proving P0 fails a Problem Statement requirement or breaks unrelated behavior."
+            )
+        elif eff_allow_test:
+            extra_test_guidance = (
+                " You have `run_readonly_test` enabled: write a minimal inline `python -c ...` reproduction "
+                "or run an existing relevant test against the disposable `base_commit + P0` sandbox to verify "
+                "edge cases and confirm whether P0 actually fixes the reported bug before deciding ACCEPT vs DEFECT."
+            )
+        else:
+            extra_test_guidance = ""
         user_msg = (
             f"Repository: {clean_task['repo']} (base_commit: {clean_task['base_commit']})\n\n"
             f"Problem Statement:\n{clean_task['problem_statement']}\n\n"
@@ -606,11 +753,15 @@ def review_patch_with_baki(
                 "reasoning_effort": reasoning_effort,
             }
             if step == max_steps:
-                # Force final structured verdict on last step (no tool calls)
+                # Force final structured verdict on last step with generous output headroom (no tool calls)
                 raw_payload.pop("tools", None)
+                raw_payload["max_tokens"] = 4096
                 messages.append({
                     "role": "user",
-                    "content": "Step limit reached. Output ONLY your final structured JSON verdict (ACCEPT, ABSTAIN, or DEFECT) now.",
+                    "content": (
+                        "Step limit reached. Output ONLY a single raw JSON object (no markdown fences or commentary) "
+                        "matching ACCEPT, ABSTAIN, or DEFECT now."
+                    ),
                 })
                 raw_payload["messages"] = messages
 
@@ -667,21 +818,31 @@ def review_patch_with_baki(
                     targs = {}
                 if tname not in READONLY_TOOL_NAMES:
                     readonly_violations_blocked += 1
-                tout = execute_readonly_tool(
+                tout, tmeta = execute_readonly_tool_detailed(
                     tname,
                     targs,
                     repo_root=td,
                     p0_patch=p0,
                     clean_task=clean_task,
-                    allow_readonly_test=allow_readonly_test,
+                    allow_readonly_test=eff_allow_test,
                 )
+                if tmeta is not None:
+                    test_executions.append(tmeta)
                 messages.append({
                     "role": "tool",
                     "tool_call_id": str(tc.get("id") or f"call_{step}_{tool_calls_used}"),
                     "content": tout,
                 })
 
-        parsed = parse_and_validate_verdict(final_content, repo_root=td, p0_patch=p0)
+        parsed = parse_and_validate_verdict(
+            final_content,
+            repo_root=td,
+            p0_patch=p0,
+            require_repro_failure=eff_req_repro,
+            require_custom_repro=require_custom_repro,
+            require_non_test_source_file=eff_non_test_src,
+            test_executions=test_executions,
+        )
         elapsed_s = time.monotonic() - t0
         return {
             "instance_id": clean_task["instance_id"],
@@ -694,6 +855,12 @@ def review_patch_with_baki(
             "findings": parsed.get("findings", []),
             "downgraded_from_defect": bool(parsed.get("downgraded_from_defect")),
             "citation_valid": bool(parsed.get("citation_valid")),
+            "repro_verified": parsed.get("repro_verified"),
+            "readonly_test_runs": len(test_executions),
+            "readonly_test_valid_failures": sum(1 for e in test_executions if e.get("valid_repro_failure")),
+            "readonly_test_custom_failures": sum(
+                1 for e in test_executions if e.get("valid_repro_failure") and (not e.get("is_existing_suite"))
+            ),
             "steps_used": step,
             "tool_calls_used": tool_calls_used,
             "readonly_violations_blocked": readonly_violations_blocked,
@@ -931,6 +1098,8 @@ def main() -> int:
     ap.add_argument("--max-steps", type=int, default=16)
     ap.add_argument("--reasoning-effort", default="medium")
     ap.add_argument("--allow-readonly-test", action="store_true")
+    ap.add_argument("--require-repro-failure", action="store_true", help="Auto-downgrade DEFECT unless backed by a failing run_readonly_test and non-test source citation")
+    ap.add_argument("--require-custom-repro", action="store_true", help="Require a failing inline/custom python -c repro (not solely an existing base_commit pytest suite) to emit DEFECT")
     ap.add_argument("--reviser-url", default="", help="Optional DISIRI OpenAI-compatible reviser endpoint")
     ap.add_argument("--reviser-model", default="")
     ap.add_argument("--reviser-api-key-env", default="DISIRI_API_KEY")
@@ -975,6 +1144,8 @@ def main() -> int:
             max_steps=args.max_steps,
             reasoning_effort=args.reasoning_effort,
             allow_readonly_test=args.allow_readonly_test,
+            require_repro_failure=args.require_repro_failure,
+            require_custom_repro=args.require_custom_repro,
             gpu_guard=gpu_guard,
         )
         # Phase 2: Bounded <= 1 revision ONLY on validated DEFECT

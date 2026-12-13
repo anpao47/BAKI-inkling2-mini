@@ -1,0 +1,242 @@
+{
+  "n": 12,
+  "verdict": "KEEP_DISIRI_ONLY_CONTROL",
+  "control_p0": {
+    "resolved": 6,
+    "total": 12,
+    "rate_pct": 50.0,
+    "wilson_95_ci_pct": [
+      25.38,
+      74.62
+    ]
+  },
+  "treatment_pfinal": {
+    "resolved": 6,
+    "total": 12,
+    "rate_pct": 50.0,
+    "wilson_95_ci_pct": [
+      25.38,
+      74.62
+    ]
+  },
+  "paired_outcomes": {
+    "both_pass": 6,
+    "repaired": 0,
+    "regressed": 0,
+    "both_fail": 6,
+    "net_verified_repairs": 0,
+    "mcnemar_exact_p": 1.0
+  },
+  "reviewer_precision_and_safety": {
+    "clean_p0_count": 6,
+    "false_alarms_on_clean_p0": 0,
+    "false_alarm_rate_pct": 0.0,
+    "failing_p0_count": 6,
+    "true_defect_catches_on_failing_p0": 1,
+    "defect_catch_rate_pct": 16.67,
+    "severe_misses_high_conf_accept_on_fail": 3,
+    "abstentions": 2,
+    "abstention_rate_pct": 16.67,
+    "defect_auto_downgrades_to_abstain": 2,
+    "defect_verdicts_total": 1,
+    "defect_citation_validity_rate_pct": 100.0,
+    "edit_nudges_injected": 0,
+    "readonly_tool_violations_blocked": 0
+  },
+  "latency_and_energy": {
+    "review_p50_wall_s": 55.133,
+    "review_p95_wall_s": 108.247,
+    "total_review_energy_j": 102321.25,
+    "total_review_energy_kj": 102.3212,
+    "mean_energy_j_per_review": 8526.77,
+    "incremental_j_per_net_repair": null
+  },
+  "gpu_guard_summary": {
+    "peak_junction_c": 78.0,
+    "peak_mem_c": 78.0,
+    "min_vram_free_mib": 1935.16,
+    "mean_power_w": 143.79,
+    "thermal_pauses": 0,
+    "thermal_pause_total_s": 0.0
+  },
+  "gate_checks": {
+    "positive_net_repairs": false,
+    "zero_regressions": true,
+    "gpu_budgets_ok": true,
+    "zero_edit_nudges": true
+  },
+  "mode": "review-only",
+  "manifest": "swebench_verified_50_manifest.json",
+  "per_task": [
+    {
+      "instance_id": "django__django-14315",
+      "p0_resolved": false,
+      "pfinal_resolved": false,
+      "verdict": "ACCEPT",
+      "raw_verdict": "ACCEPT",
+      "confidence": "high",
+      "downgraded_from_defect": false,
+      "citation_valid": true,
+      "revised": false,
+      "wall_s": 25.609,
+      "energy_j": 2802.482,
+      "steps_used": 5
+    },
+    {
+      "instance_id": "django__django-14376",
+      "p0_resolved": true,
+      "pfinal_resolved": true,
+      "verdict": "ACCEPT",
+      "raw_verdict": "ACCEPT",
+      "confidence": "high",
+      "downgraded_from_defect": false,
+      "citation_valid": true,
+      "revised": false,
+      "wall_s": 112.611,
+      "energy_j": 13876.59,
+      "steps_used": 16
+    },
+    {
+      "instance_id": "django__django-15503",
+      "p0_resolved": true,
+      "pfinal_resolved": true,
+      "verdict": "ACCEPT",
+      "raw_verdict": "ACCEPT",
+      "confidence": "medium",
+      "downgraded_from_defect": false,
+      "citation_valid": true,
+      "revised": false,
+      "wall_s": 48.206,
+      "energy_j": 7571.156,
+      "steps_used": 5
+    },
+    {
+      "instance_id": "django__django-16877",
+      "p0_resolved": true,
+      "pfinal_resolved": true,
+      "verdict": "ACCEPT",
+      "raw_verdict": "ACCEPT",
+      "confidence": "high",
+      "downgraded_from_defect": false,
+      "citation_valid": true,
+      "revised": false,
+      "wall_s": 34.226,
+      "energy_j": 4558.554,
+      "steps_used": 13
+    },
+    {
+      "instance_id": "sympy__sympy-20428",
+      "p0_resolved": false,
+      "pfinal_resolved": false,
+      "verdict": "ACCEPT",
+      "raw_verdict": "ACCEPT",
+      "confidence": "high",
+      "downgraded_from_defect": false,
+      "citation_valid": true,
+      "revised": false,
+      "wall_s": 71.126,
+      "energy_j": 9763.504,
+      "steps_used": 16
+    },
+    {
+      "instance_id": "sphinx-doc__sphinx-10673",
+      "p0_resolved": false,
+      "pfinal_resolved": false,
+      "verdict": "ACCEPT",
+      "raw_verdict": "ACCEPT",
+      "confidence": "medium",
+      "downgraded_from_defect": false,
+      "citation_valid": true,
+      "revised": false,
+      "wall_s": 56.371,
+      "energy_j": 8637.482,
+      "steps_used": 16
+    },
+    {
+      "instance_id": "pylint-dev__pylint-6386",
+      "p0_resolved": true,
+      "pfinal_resolved": true,
+      "verdict": "ACCEPT",
+      "raw_verdict": "ACCEPT",
+      "confidence": "medium",
+      "downgraded_from_defect": false,
+      "citation_valid": true,
+      "revised": false,
+      "wall_s": 53.896,
+      "energy_j": 9666.138,
+      "steps_used": 16
+    },
+    {
+      "instance_id": "sympy__sympy-18199",
+      "p0_resolved": false,
+      "pfinal_resolved": false,
+      "verdict": "ACCEPT",
+      "raw_verdict": "ACCEPT",
+      "confidence": "high",
+      "downgraded_from_defect": false,
+      "citation_valid": true,
+      "revised": false,
+      "wall_s": 59.409,
+      "energy_j": 9818.415,
+      "steps_used": 13
+    },
+    {
+      "instance_id": "sympy__sympy-15349",
+      "p0_resolved": true,
+      "pfinal_resolved": true,
+      "verdict": "ACCEPT",
+      "raw_verdict": "ACCEPT",
+      "confidence": "high",
+      "downgraded_from_defect": false,
+      "citation_valid": true,
+      "revised": false,
+      "wall_s": 48.191,
+      "energy_j": 6223.28,
+      "steps_used": 7
+    },
+    {
+      "instance_id": "sympy__sympy-15599",
+      "p0_resolved": false,
+      "pfinal_resolved": false,
+      "verdict": "DEFECT",
+      "raw_verdict": "DEFECT",
+      "confidence": null,
+      "downgraded_from_defect": false,
+      "citation_valid": true,
+      "revised": false,
+      "wall_s": 104.676,
+      "energy_j": 11962.742,
+      "steps_used": 16
+    },
+    {
+      "instance_id": "sympy__sympy-18698",
+      "p0_resolved": true,
+      "pfinal_resolved": true,
+      "verdict": "ABSTAIN",
+      "raw_verdict": "DEFECT",
+      "confidence": null,
+      "downgraded_from_defect": true,
+      "citation_valid": true,
+      "revised": false,
+      "wall_s": 49.353,
+      "energy_j": 4564.987,
+      "steps_used": 10
+    },
+    {
+      "instance_id": "sympy__sympy-19040",
+      "p0_resolved": false,
+      "pfinal_resolved": false,
+      "verdict": "ABSTAIN",
+      "raw_verdict": "DEFECT",
+      "confidence": null,
+      "downgraded_from_defect": true,
+      "citation_valid": true,
+      "revised": false,
+      "wall_s": 74.933,
+      "energy_j": 12875.916,
+      "steps_used": 16
+    }
+  ],
+  "calibration_note": "Bounded BAKI-only read-only reviewer calibration Arm C (--allow-readonly-test --require-repro-failure --require-custom-repro --max-steps 16, reasoning_effort=medium) on the exact same 12 historical m50 candidate patches (6 clean passing + 6 non-empty failing; 0 overlap with holdout50/multirepo23/blind25/trackb30) running promoted V20.2 daily96k.",
+  "frozen_p0_sha256": "d50b0efc1b7cd975bbd141847fdeecdf5588f92bd2a13f169eec4453bf0f3687"
+}

@@ -255,6 +255,105 @@ class TestTrackBVerdictValidation(unittest.TestCase):
         self.assertEqual(res["verdict"], "ABSTAIN")
         self.assertIsNone(res["raw_verdict"])
 
+    def test_execution_backed_defect_gate_downgrades_unverified_and_test_only_citations(self) -> None:
+        (self.root / "pkg" / "tests").mkdir()
+        (self.root / "pkg" / "tests" / "test_mod.py").write_text("def test_x(): assert True\n", encoding="utf-8")
+
+        # 1. Citing only an unmodified test file is downgraded under require_non_test_source_file
+        raw_test_cite = json.dumps({
+            "verdict": "DEFECT",
+            "findings": [{
+                "file": "pkg/tests/test_mod.py",
+                "lines": "1",
+                "failure_condition": "Old test fails on P0",
+                "repro_or_test": "pytest pkg/tests/test_mod.py",
+            }],
+        })
+        res_t = rev.parse_and_validate_verdict(
+            raw_test_cite,
+            repo_root=self.root,
+            p0_patch=self.p0,
+            require_repro_failure=True,
+            require_non_test_source_file=True,
+            test_executions=[rev.classify_readonly_test_outcome("pytest pkg/tests/test_mod.py", 1, "FAILED", False)],
+        )
+        self.assertEqual(res_t["verdict"], "ABSTAIN")
+        self.assertTrue(res_t["downgraded_from_defect"])
+        self.assertEqual(res_t["reason"], "defect_cited_unmodified_test_file_only")
+
+        # 2. Valid source file citation with NO failing readonly test is downgraded
+        raw_src = json.dumps({
+            "verdict": "DEFECT",
+            "findings": [{
+                "file": "pkg/mod.py",
+                "lines": "1-2",
+                "failure_condition": "Wrong sign",
+                "repro_or_test": 'python -c "assert False"',
+            }],
+        })
+        res_no_fail = rev.parse_and_validate_verdict(
+            raw_src,
+            repo_root=self.root,
+            p0_patch=self.p0,
+            require_repro_failure=True,
+            require_non_test_source_file=True,
+            test_executions=[rev.classify_readonly_test_outcome('python -c "print(1)"', 0, "1", False)],
+        )
+        self.assertEqual(res_no_fail["verdict"], "ABSTAIN")
+        self.assertTrue(res_no_fail["downgraded_from_defect"])
+        self.assertFalse(res_no_fail["repro_verified"])
+
+        # 3. SyntaxError in inline reviewer script or rc=127 does NOT count as a valid P0 repro failure
+        bad_execs = [
+            rev.classify_readonly_test_outcome('python -c "def ("', 1, 'File "<string>", line 1\nSyntaxError: invalid syntax', False),
+            rev.classify_readonly_test_outcome("nonexistent_bin", 127, "command not found", False),
+        ]
+        self.assertTrue(all(not e["valid_repro_failure"] for e in bad_execs))
+        res_bad = rev.parse_and_validate_verdict(
+            raw_src,
+            repo_root=self.root,
+            p0_patch=self.p0,
+            require_repro_failure=True,
+            require_non_test_source_file=True,
+            test_executions=bad_execs,
+        )
+        self.assertEqual(res_bad["verdict"], "ABSTAIN")
+        self.assertTrue(res_bad["downgraded_from_defect"])
+
+        # 4. Under require_custom_repro=True, existing pytest suite failure alone is downgraded,
+        #    while an inline python -c AssertionError failure PASSES the gate!
+        suite_fail = rev.classify_readonly_test_outcome("python -m pytest pkg/tests/test_mod.py", 1, "1 failed", False)
+        self.assertTrue(suite_fail["valid_repro_failure"])
+        self.assertTrue(suite_fail["is_existing_suite"])
+        res_suite_only = rev.parse_and_validate_verdict(
+            raw_src,
+            repo_root=self.root,
+            p0_patch=self.p0,
+            require_repro_failure=True,
+            require_custom_repro=True,
+            require_non_test_source_file=True,
+            test_executions=[suite_fail],
+        )
+        self.assertEqual(res_suite_only["verdict"], "ABSTAIN")
+        self.assertTrue(res_suite_only["downgraded_from_defect"])
+        self.assertEqual(res_suite_only["reason"], "defect_not_backed_by_failing_custom_repro")
+
+        custom_fail = rev.classify_readonly_test_outcome('python -c "assert 1 == 2"', 1, "AssertionError", False)
+        self.assertTrue(custom_fail["valid_repro_failure"])
+        self.assertFalse(custom_fail["is_existing_suite"])
+        res_ok = rev.parse_and_validate_verdict(
+            raw_src,
+            repo_root=self.root,
+            p0_patch=self.p0,
+            require_repro_failure=True,
+            require_custom_repro=True,
+            require_non_test_source_file=True,
+            test_executions=[custom_fail],
+        )
+        self.assertEqual(res_ok["verdict"], "DEFECT")
+        self.assertFalse(res_ok["downgraded_from_defect"])
+        self.assertTrue(res_ok["repro_verified"])
+
 
 class TestTrackBScorecardAndGate(unittest.TestCase):
     def _rec(
