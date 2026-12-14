@@ -354,6 +354,28 @@ class TestTrackBVerdictValidation(unittest.TestCase):
         self.assertFalse(res_ok["downgraded_from_defect"])
         self.assertTrue(res_ok["repro_verified"])
 
+    def test_adversarial_test_first_caps_untested_high_confidence_accept(self) -> None:
+        raw_acc = json.dumps({"verdict": "ACCEPT", "confidence": "high", "summary": "Looks good."})
+        res_untested = rev.parse_and_validate_verdict(
+            raw_acc,
+            repo_root=self.root,
+            p0_patch=self.p0,
+            adversarial_test_first=True,
+            test_executions=[],
+        )
+        self.assertEqual(res_untested["verdict"], "ACCEPT")
+        self.assertEqual(res_untested["confidence"], "medium")
+
+        res_tested = rev.parse_and_validate_verdict(
+            raw_acc,
+            repo_root=self.root,
+            p0_patch=self.p0,
+            adversarial_test_first=True,
+            test_executions=[rev.classify_readonly_test_outcome('python -c "assert True"', 0, "", False)],
+        )
+        self.assertEqual(res_tested["verdict"], "ACCEPT")
+        self.assertEqual(res_tested["confidence"], "high")
+
 
 class TestTrackBScorecardAndGate(unittest.TestCase):
     def _rec(

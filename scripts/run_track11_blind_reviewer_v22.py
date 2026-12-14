@@ -449,6 +449,7 @@ def parse_and_validate_verdict(
     require_repro_failure: bool = False,
     require_custom_repro: bool = False,
     require_non_test_source_file: bool = False,
+    adversarial_test_first: bool = False,
     test_executions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """
@@ -486,6 +487,9 @@ def parse_and_validate_verdict(
                 "findings": [],
                 "citation_valid": False,
             }
+        # Under adversarial_test_first, never allow high-confidence ACCEPT when zero readonly tests ran
+        if adversarial_test_first and conf == "high" and len(test_executions or []) == 0:
+            conf = "medium"
         return {
             "verdict": "ACCEPT",
             "raw_verdict": "ACCEPT",
@@ -683,6 +687,7 @@ def review_patch_with_baki(
     require_repro_failure: bool = False,
     require_custom_repro: bool = False,
     require_non_test_source_file: bool = False,
+    adversarial_test_first: bool = False,
     seed: int = 42,
     gpu_guard: Any | None = None,
 ) -> dict[str, Any]:
@@ -690,8 +695,8 @@ def review_patch_with_baki(
     if not is_approved_reviewer_route(base_url, model):
         raise ValueError(f"Unapproved BAKI reviewer endpoint/model: {base_url} / {model}")
 
-    eff_allow_test = bool(allow_readonly_test or require_repro_failure or require_custom_repro)
-    eff_req_repro = bool(require_repro_failure or require_custom_repro)
+    eff_allow_test = bool(allow_readonly_test or require_repro_failure or require_custom_repro or adversarial_test_first)
+    eff_req_repro = bool(require_repro_failure or require_custom_repro or adversarial_test_first)
     eff_non_test_src = bool(require_non_test_source_file or eff_req_repro)
 
     SANDBOX_PARENT.mkdir(parents=True, exist_ok=True)
@@ -709,7 +714,20 @@ def review_patch_with_baki(
         t9._export_task_sandbox(clean_task, td)
         tools = build_readonly_tool_schemas(allow_readonly_test=eff_allow_test)
         p0 = clean_task["p0_patch"]
-        if eff_req_repro:
+        if adversarial_test_first:
+            extra_test_guidance = (
+                " You have `run_readonly_test` enabled in ADVERSARIAL TEST-FIRST MODE with an EXECUTION-BACKED DEFECT GATE. "
+                "Do NOT accept P0 after checking only the single happy-path example in the Problem Statement! "
+                "Before concluding ACCEPT, actively try to BREAK P0 by running at least 2 distinct inline `python -c ...` "
+                "adversarial checks via `run_readonly_test` targeting: "
+                "(1) boundary/degenerate inputs (0, None, empty dict/list, negative/composite numbers, multi-variable/nested inputs, exact return types & side effects like env=None vs env={}), "
+                "(2) guard ordering and control-flow reachability (could an earlier `if`/check reject or short-circuit valid input BEFORE P0's new branch runs?), and "
+                "(3) sibling methods/callers or unrelated existing tests in the same module that P0 might regress. "
+                "Remember: P0 is source-only, so ignore old pre-fix tests asserting the outdated buggy behavior; "
+                "emit DEFECT only when backed by an observed failing (`EXIT != 0`) custom inline `python -c ...` assertion "
+                "citing a non-test source file."
+            )
+        elif eff_req_repro:
             extra_test_guidance = (
                 " You have `run_readonly_test` enabled with an EXECUTION-BACKED DEFECT GATE: "
                 "write and run a minimal inline `python -c ...` assertion against the disposable `base_commit + P0` "
@@ -841,6 +859,7 @@ def review_patch_with_baki(
             require_repro_failure=eff_req_repro,
             require_custom_repro=require_custom_repro,
             require_non_test_source_file=eff_non_test_src,
+            adversarial_test_first=adversarial_test_first,
             test_executions=test_executions,
         )
         elapsed_s = time.monotonic() - t0
@@ -1100,6 +1119,7 @@ def main() -> int:
     ap.add_argument("--allow-readonly-test", action="store_true")
     ap.add_argument("--require-repro-failure", action="store_true", help="Auto-downgrade DEFECT unless backed by a failing run_readonly_test and non-test source citation")
     ap.add_argument("--require-custom-repro", action="store_true", help="Require a failing inline/custom python -c repro (not solely an existing base_commit pytest suite) to emit DEFECT")
+    ap.add_argument("--adversarial-test-first", action="store_true", help="Adversarial test-first review mode: actively probe edge cases/guard order before ACCEPT and cap untested ACCEPT confidence to medium")
     ap.add_argument("--reviser-url", default="", help="Optional DISIRI OpenAI-compatible reviser endpoint")
     ap.add_argument("--reviser-model", default="")
     ap.add_argument("--reviser-api-key-env", default="DISIRI_API_KEY")
@@ -1146,6 +1166,7 @@ def main() -> int:
             allow_readonly_test=args.allow_readonly_test,
             require_repro_failure=args.require_repro_failure,
             require_custom_repro=args.require_custom_repro,
+            adversarial_test_first=args.adversarial_test_first,
             gpu_guard=gpu_guard,
         )
         # Phase 2: Bounded <= 1 revision ONLY on validated DEFECT
