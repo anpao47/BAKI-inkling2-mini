@@ -1,0 +1,197 @@
+{
+  "release": "V21",
+  "candidate_dir": "cand25_v21_router_topk_gfx1201",
+  "base_commit": "ea3d155fd8c142bfba0de0cd121b799b88fb793a",
+  "head_commit": "81de0b7e79f16da35e97fc010f37d367ac3c83c9",
+  "build_number": 248,
+  "promotion_status": "PROMOTED_DAILY_DEFAULT",
+  "rollback_script": "scripts/rollback_daily_to_v20_2.sh",
+  "previous_promoted_immutable": "V20.2 (ea3d155fd, Build 247, cand24_v20_2_ops100_gfx1201)",
+  "patch": {
+    "file": "v21_release/patches/0001-ggml-cuda-fuse-f32-moe-router-gemv-with-topk-moe-128.patch",
+    "sha": "81de0b7e7",
+    "touched_files": [
+      "ggml/src/ggml-cuda/topk-moe.cuh",
+      "ggml/src/ggml-cuda/topk-moe.cu",
+      "ggml/src/ggml-cuda/fusion.cu"
+    ],
+    "summary": "Fuse F32 MoE router GEMV ([K,128]x[K,1]) + topk_moe<128> (128x256, zero spin-wait, self-resetting HIP-Graph-safe counter, bit-exact float2 reduction, 26-28 VGPRs, 0B spill, GGML_CUDA_ROUTER_TOPK_FUSE_DISABLE=1 kill-switch)"
+  },
+  "rejected_candidates": {
+    "V21-B_fattn_vec_d90k": "Already at 566.9 GB/s (98.4% of RX 9070 576 GB/s HBM peak)",
+    "V21-C_fattn_mma_rdna4": "All 3 alternatives regressed vs V20.2 16x4 nthreads=128 Q_in_reg=true (2433/1793/2322 vs 2462 tok/s at d8k; 1536/927/1377 vs 1580 tok/s at d48k)"
+  },
+  "verification": {
+    "test_backend_ops_full_rocm0": "23314/23314 PASS (100.00%, 0 failures, 3/3 backends passed)",
+    "test_backend_ops_topk_moe_rocm0": "694/694 PASS",
+    "test_qkv_conv_soundness": "58/58 PASS (vs V20.1 unfused reference)",
+    "test_chat": "PASS",
+    "wave64_compile_check": "PASS (--offload-arch=gfx90a)",
+    "musa_guard": "VERIFIED (#if !defined(GGML_USE_MUSA) + #else false stub)",
+    "gfx1201_register_spill_bytes": 0,
+    "gfx1201_vgpr_count": "26-28",
+    "rocprofv3_12tok_decode_dispatches": {
+      "mul_mat_vec_f_topk_moe_128": 528,
+      "topk_moe_cuda": 0,
+      "mul_mat_vec_f_float": 0
+    },
+    "non_speculative_tg64_r3_vs_v20_2": {
+      "d8k_tok_s": {
+        "v20_2": 76.35,
+        "v21": 76.83,
+        "delta_pct": 0.63
+      },
+      "d48k_tok_s": {
+        "v20_2": 70.66,
+        "v21": 71.02,
+        "delta_pct": 0.51
+      },
+      "d90k_tok_s": {
+        "v20_2": 65.65,
+        "v21": 65.94,
+        "delta_pct": 0.44
+      }
+    },
+    "post_promotion_smoke": {
+      "mode": "daily96k",
+      "health": "ok",
+      "chat_reply": "V21_SMOKE_OK",
+      "post_vram_mib": 57.14,
+      "port_8091": "CLOSED",
+      "leftover_sandboxes": 0
+    }
+  },
+  "abba_v21_vs_v20_2": {
+    "all_arms_ok": true,
+    "promotion_pass": true,
+    "div_metrics_complete": true,
+    "probes_gate_ok": true,
+    "builds": {
+      "A1": "0.00.020.349 I cmn  common_param: common_params_print_info: build 247 (ea3d155fd) with GNU 13.3.0 for Linux x86_64",
+      "B1": "0.00.021.463 I cmn  common_param: common_params_print_info: build 248 (81de0b7e7) with GNU 13.3.0 for Linux x86_64",
+      "B2": "0.00.020.584 I cmn  common_param: common_params_print_info: build 248 (81de0b7e7) with GNU 13.3.0 for Linux x86_64",
+      "A2": "0.00.021.033 I cmn  common_param: common_params_print_info: build 247 (ea3d155fd) with GNU 13.3.0 for Linux x86_64"
+    },
+    "comparison": {
+      "d8k_pp_tok_s": {
+        "A_mean": 2366.495,
+        "B_mean": 2359.805,
+        "improvement_pct": -0.28
+      },
+      "d8k_tg_tok_s": {
+        "A_mean": 139.315,
+        "B_mean": 139.0,
+        "improvement_pct": -0.23
+      },
+      "d8k_ms_per_tok": {
+        "A_mean": 7.1499,
+        "B_mean": 7.1662,
+        "improvement_pct": -0.23
+      },
+      "d8k_energy_j": {
+        "A_mean": 1059.955,
+        "B_mean": 1084.885,
+        "improvement_pct": -2.35
+      },
+      "d48k_pp_tok_s": {
+        "A_mean": 1911.01,
+        "B_mean": 1902.285,
+        "improvement_pct": -0.46
+      },
+      "d48k_tg_tok_s": {
+        "A_mean": 98.63,
+        "B_mean": 98.75,
+        "improvement_pct": 0.12
+      },
+      "d48k_ms_per_tok": {
+        "A_mean": 10.0993,
+        "B_mean": 10.0869,
+        "improvement_pct": 0.12
+      },
+      "d48k_energy_j": {
+        "A_mean": 5798.46,
+        "B_mean": 5808.365,
+        "improvement_pct": -0.17
+      },
+      "d90k_pp_tok_s": {
+        "A_mean": 1544.615,
+        "B_mean": 1542.65,
+        "improvement_pct": -0.13
+      },
+      "d90k_tg_tok_s": {
+        "A_mean": 88.015,
+        "B_mean": 87.995,
+        "improvement_pct": -0.02
+      },
+      "d90k_ms_per_tok": {
+        "A_mean": 11.3174,
+        "B_mean": 11.3199,
+        "improvement_pct": -0.02
+      },
+      "d90k_energy_j": {
+        "A_mean": 12531.895,
+        "B_mean": 12538.485,
+        "improvement_pct": -0.05
+      },
+      "warm_total_wall_s": {
+        "A_mean": 14.793,
+        "B_mean": 14.7885,
+        "improvement_pct": 0.03
+      },
+      "warm_mean_append_ttft_ms": {
+        "A_mean": 953.935,
+        "B_mean": 953.22,
+        "improvement_pct": 0.07
+      },
+      "warm_mean_decode_tok_s": {
+        "A_mean": 91.925,
+        "B_mean": 91.94,
+        "improvement_pct": 0.02
+      },
+      "warm_total_energy_j": {
+        "A_mean": 3002.11,
+        "B_mean": 3007.94,
+        "improvement_pct": -0.19
+      },
+      "div_aggregate_decode_tok_s": {
+        "A_mean": 99.545,
+        "B_mean": 99.92,
+        "improvement_pct": 0.38
+      },
+      "div_aggregate_ms_per_tok": {
+        "A_mean": 10.0457,
+        "B_mean": 10.0083,
+        "improvement_pct": 0.37
+      },
+      "div_j_per_tok": {
+        "A_mean": 2.2188,
+        "B_mean": 2.1919,
+        "improvement_pct": 1.21
+      },
+      "min_free_vram_mib": {
+        "A_mean": 1934.425,
+        "B_mean": 1934.605,
+        "improvement_pct": 0.01
+      },
+      "gtt_delta_mib": {
+        "A_mean": 14.19,
+        "B_mean": 14.19,
+        "improvement_pct": 0.0
+      }
+    },
+    "kld_B1_vs_A1": {
+      "probes_compared": 8,
+      "top1_exact_matches": 8,
+      "top1_match_rate": 1.0,
+      "mean_abs_top1_lp_diff": 0.0,
+      "max_abs_top1_lp_diff": 0.0,
+      "mean_kl_top16": 0.0,
+      "max_kl_top16": 0.0
+    },
+    "decode_sha256_all_4_arms_identical": {
+      "fixed_d8k": "5288e284debf5e28",
+      "fixed_d48k": "2a10c2afcb720673",
+      "fixed_d90k": "d74bad7641b9be3c"
+    }
+  }
+}
